@@ -1740,6 +1740,7 @@
             const scCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "neu";
             const scTxt = sc > 0 ? `+${sc} 호재` : sc < 0 ? `${sc} 악재` : "0 중립";
             const reasonHtml = it.reason ? `<span class="reason-tag">${escapeHtml(it.reason)}</span>` : "";
+            const dupHtml = it.dup_count > 1 ? `<span class="reason-tag">📰 ${it.dup_count}곳</span>` : "";
             const stArr = Array.isArray(it.stocks) ? it.stocks : [];
             const stLblCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "";
             const stLblTxt = sc > 0 ? "📈 관련주" : sc < 0 ? "📉 관련주" : "📌 관련주";
@@ -1753,6 +1754,7 @@
                     <span class="region-tag ${regCls}">${regTxt}</span>
                     <span class="score-pill ${scCls}">${scTxt}</span>
                     ${reasonHtml}
+                    ${dupHtml}
                     <span class="source-name">${escapeHtml(it.source || "")}</span>
                   </div>
                   <div style="display:flex;align-items:center;gap:5px;">
