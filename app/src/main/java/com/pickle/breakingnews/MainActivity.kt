@@ -493,15 +493,56 @@ class MainActivity : Activity() {
         "보안·사이버" to listOf("안랩", "지니언스", "샌즈랩", "파이오링크")
     )
 
+    private val directCompanyList = listOf(
+        "삼성전자", "SK하이닉스", "한미반도체", "엔비디아", "LG에너지솔루션", "삼성SDI", "에코프로", "에코프로비엠",
+        "현대차", "기아", "테슬라", "스페이스X", "두산에너빌리티", "HD현대일렉트릭", "효성중공업",
+        "한화에어로스페이스", "한화오션", "현대로템", "LIG넥스원", "삼성중공업",
+        "삼성바이오로직스", "셀트리온", "알테오젠", "유한양행", "레인보우로보틱스", "두산로보틱스",
+        "KB금융", "신한지주", "하나금융지주", "메리츠금융지주", "NAVER", "카카오",
+        "애플", "마이크로소프트", "구글", "아마존", "메타", "TSMC", "AMD", "마이크론", "안랩", "S-Oil"
+    )
+
     private fun findRelatedStocks(title: String, desc: String, sector: String): JSONArray {
-        val combined = "${title.lowercase(Locale.ROOT)} ${desc.lowercase(Locale.ROOT)}"
-        for ((kws, stocks) in stockThemeRules) {
-            if (kws.any { combined.contains(it) }) {
-                return JSONArray().apply { stocks.forEach { put(it) } }
+        val lowTitle = title.lowercase(Locale.ROOT)
+        val lowDesc = desc.lowercase(Locale.ROOT)
+        val picked = LinkedHashSet<String>()
+
+        // 1. Direct company mention in headline first
+        for (comp in directCompanyList) {
+            if (lowTitle.contains(comp.lowercase(Locale.ROOT))) {
+                picked.add(comp)
             }
         }
-        val fallback = sectorDefaultStocks[sector] ?: emptyList()
-        return JSONArray().apply { fallback.forEach { put(it) } }
+        if (lowTitle.contains("lg엔솔")) picked.add("LG에너지솔루션")
+        if (lowTitle.contains("한화에어로")) picked.add("한화에어로스페이스")
+        if (lowTitle.contains("네이버")) picked.add("NAVER")
+
+        // 2. Match theme rules on headline first, then description (word boundary for "ai")
+        fun textMatchesRule(txt: String, kws: List<String>): Boolean {
+            return kws.any { kw ->
+                if (kw == "ai") Regex("(^|[^a-z])ai([^a-z]|$)").containsMatchIn(txt)
+                else txt.contains(kw)
+            }
+        }
+        for ((kws, stocks) in stockThemeRules) {
+            if (textMatchesRule(lowTitle, kws)) {
+                stocks.forEach { if (picked.size < 4) picked.add(it) }
+                if (picked.size >= 4) break
+            }
+        }
+        if (picked.isEmpty()) {
+            for ((kws, stocks) in stockThemeRules) {
+                if (textMatchesRule(lowDesc, kws)) {
+                    stocks.forEach { if (picked.size < 4) picked.add(it) }
+                    if (picked.size >= 4) break
+                }
+            }
+        }
+        if (picked.isEmpty() && sector != "기타·일반") {
+            val fallback = sectorDefaultStocks[sector] ?: emptyList()
+            fallback.take(3).forEach { picked.add(it) }
+        }
+        return JSONArray().apply { picked.take(4).forEach { put(it) } }
     }
 
     private fun classifyAndScore(title: String, desc: String = ""): Triple<String, Int, String> {
