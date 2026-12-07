@@ -1886,6 +1886,10 @@
             const stArr = Array.isArray(it.stocks) ? it.stocks : [];
             const stLblCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "";
             const stLblTxt = sc > 0 ? "📈 관련주" : sc < 0 ? "📉 관련주" : "📌 관련주";
+            const kwArr = Array.isArray(it.matched_kws) ? it.matched_kws : [];
+            const kwHtml = kwArr.length
+              ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${kwArr.map((k) => `<span class="reason-tag">#${escapeHtml(k)}</span>`).join("")}</div>`
+              : "";
             const stocksHtml = stArr.length
               ? `<div class="stocks-row"><span class="stocks-lbl ${stLblCls}">${stLblTxt}</span>${stArr.map((st) => `<span class="stock-chip">${escapeHtml(st)}</span>`).join("")}</div>`
               : "";
@@ -1907,6 +1911,7 @@
                   </div>
                 </div>
                 <h2 class="news-title">${escapeHtml(it.title)}</h2>
+                ${kwHtml}
                 ${stocksHtml}
                 <div class="teach-row">
                   <span class="teach-lbl">점수 교정 학습</span>
@@ -2004,6 +2009,29 @@
                 <button type="button" id="clearJustInBtn" style="border:none;background:transparent;color:var(--ink-sub);font-weight:800;font-size:0.85rem;cursor:pointer;">×</button>
               </div>
               ${itemsHtml}
+            </div>
+          `;
+        }
+
+        const hotKws = Array.isArray(board.hot_keywords) ? board.hot_keywords : [];
+        if (hotKws.length > 0) {
+          const hotHtml = hotKws.map((hk) => {
+            const hCls = hk.score > 0 ? "pos" : hk.score < 0 ? "neg" : "neu";
+            const hSc = hk.score > 0 ? `+${hk.score}` : `${hk.score}`;
+            return `
+              <div class="kw-board-item" data-jump-raw-kw="${escapeHtml(hk.kw)}">
+                <span class="kw-board-name">#${escapeHtml(hk.kw)} (${hk.count})</span>
+                <span class="score-pill ${hCls}">${hSc}</span>
+              </div>
+            `;
+          }).join("");
+          html += `
+            <div class="kw-board-card">
+              <div class="kw-board-head">
+                <span>🔥 1,005 키워드 실시간 자동 탐지</span>
+                <span style="font-size:0.72rem;color:var(--ink-sub);font-weight:600;">눌러서 바로 보기</span>
+              </div>
+              <div class="kw-board-list">${hotHtml}</div>
             </div>
           `;
         }
@@ -2170,6 +2198,20 @@
         feedGrid.querySelectorAll("[data-jump-kw]").forEach((el) => {
           el.addEventListener("click", () => {
             selectTab("kw:" + el.getAttribute("data-jump-kw"));
+          });
+        });
+        feedGrid.querySelectorAll("[data-jump-raw-kw]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const kwText = el.getAttribute("data-jump-raw-kw");
+            const list = loadKeywords();
+            let found = list.find((x) => x.q.toLowerCase() === kwText.toLowerCase());
+            if (!found) {
+              found = { id: "auto_" + Date.now(), q: kwText, lang: "both" };
+              list.push(found);
+              saveKeywords(list);
+              renderTabs();
+            }
+            selectTab("kw:" + found.id);
           });
         });
       }
