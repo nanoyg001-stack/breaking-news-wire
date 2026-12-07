@@ -28,21 +28,88 @@ import java.util.TimeZone
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var learnDb: LearnDbHelper
     private val pool = Executors.newFixedThreadPool(14)
+    private val bgScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private var bgTask: ScheduledFuture<*>? = null
+    @Volatile private var lastSnapshotSaveTs = 0L
     private val transCache = ConcurrentHashMap<String, String>()
     private val feedCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
     private val idxCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
     private val learnedWeights = ConcurrentHashMap<String, Pair<Double, Int>>()
 
-    private class LearnDbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "wire_learn.db", null, 1) {
+    private class LearnDbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "wire_learn.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE IF NOT EXISTS learned_weights (phrase TEXT PRIMARY KEY, weight REAL NOT NULL, hits INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS sector_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, sector TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sec_snap_ts ON sector_snapshots(sector, ts)")
         }
-        override fun onUpgrade(db: SQLiteDatabase, oldV: Int, newV: Int) {}
+        override fun onUpgrade(db: SQLiteDatabase, oldV: Int, newV: Int) {
+            if (oldV < 2) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS sector_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, sector TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_sec_snap_ts ON sector_snapshots(sector, ts)")
+            }
+        }
+    }
+
+    private fun recordSectorSnapshots(secList: List<JSONObject>) {
+        val now = System.currentTimeMillis() / 1000L
+        if (now - lastSnapshotSaveTs < 60) return
+        lastSnapshotSaveTs = now
+        try {
+            val db = learnDb.writableDatabase
+            db.beginTransaction()
+            try {
+                for (s in secList) {
+                    val cv = ContentValues().apply {
+                        put("ts", now)
+                        put("sector", s.optString("sector"))
+                        put("score", s.optInt("score", 0))
+                        put("total", s.optInt("total", 0))
+                    }
+                    db.insert("sector_snapshots", null, cv)
+                }
+                db.delete("sector_snapshots", "ts < ?", arrayOf((now - 172800L).toString()))
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun getSectorMomentum(sector: String, curScore: Int, curTotal: Int): Triple<Int, Int, JSONArray> {
+        val now = System.currentTimeMillis() / 1000L
+        val spark = JSONArray()
+        var baseScore = curScore
+        var baseTotal = curTotal
+        try {
+            val db = learnDb.readableDatabase
+            val pts = mutableListOf<Int>()
+            db.rawQuery(
+                "SELECT ts, score, total FROM sector_snapshots WHERE sector = ? AND ts >= ? ORDER BY ts ASC",
+                arrayOf(sector, (now - 3600L).toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val sc = c.getInt(1)
+                    val tot = c.getInt(2)
+                    if (pts.isEmpty()) {
+                        baseScore = sc
+                        baseTotal = tot
+                    }
+                    pts.add(sc)
+                }
+            }
+            val step = maxOf(1, pts.size / 10)
+            for (i in pts.indices step step) spark.put(pts[i])
+            if (pts.isNotEmpty()) spark.put(curScore)
+        } catch (_: Exception) {}
+        return Triple(curScore - baseScore, maxOf(0, curTotal - baseTotal), spark)
     }
 
     private fun loadLearnedFromDb() {
@@ -215,6 +282,31 @@ class MainActivity : Activity() {
         }
 
         webView.loadUrl("https://local.wire/index.html")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (bgTask == null || bgTask?.isCancelled == true) {
+            bgTask = bgScheduler.scheduleWithFixedDelay({
+                try {
+                    fetchKrTop(true)
+                    fetchGlobalTop(true)
+                    fetchMarketIndices(true)
+                } catch (_: Exception) {}
+            }, 5, 5, TimeUnit.SECONDS)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        bgTask?.cancel(false)
+        bgTask = null
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        bgTask?.cancel(false)
+        bgScheduler.shutdownNow()
     }
 
     @Deprecated("Deprecated in Java")
@@ -558,8 +650,8 @@ class MainActivity : Activity() {
     private fun fetchFeedsParallel(key: String, feeds: List<Triple<String, String, Pair<String, Int>>>, maxItems: Int, force: Boolean): JSONArray {
         val now = System.currentTimeMillis() / 1000L
         if (!force) {
-            feedCache[key]?.let { (ts, arr) ->
-                if (now - ts < 2) return arr
+            feedCache[key]?.let { (_, arr) ->
+                return arr
             }
         }
         val futs = feeds.map { (u, src, rp) ->
@@ -759,14 +851,20 @@ class MainActivity : Activity() {
             if (sc > 0) pos++ else if (sc < 0) neg++ else neu++
             buckets.getOrPut(sec) { mutableListOf() }.add(it)
         }
+        val nowSec = System.currentTimeMillis() / 1000L
         val secList = mutableListOf<JSONObject>()
         for ((sec, list) in buckets) {
-            var sScore = 0; var sPos = 0; var sNeg = 0; var sNeu = 0
+            var sScore = 0; var sPos = 0; var sNeg = 0; var sNeu = 0; var recent2h = 0; var recentCnt = 0
             for (a in list) {
                 val sc = a.optInt("score", 0)
                 sScore += sc
                 if (sc > 0) sPos++ else if (sc < 0) sNeg++ else sNeu++
+                if (nowSec - a.optLong("ts", 0L) <= 7200L) {
+                    recent2h += sc
+                    recentCnt++
+                }
             }
+            val (mom, vel, spark) = getSectorMomentum(sec, sScore, list.size)
             list.sortWith(compareByDescending<JSONObject> { kotlin.math.abs(it.optInt("score", 0)) }.thenByDescending { it.optLong("ts", 0L) })
             val arts = JSONArray()
             for (j in 0 until minOf(6, list.size)) arts.put(list[j])
@@ -774,6 +872,11 @@ class MainActivity : Activity() {
                 JSONObject()
                     .put("sector", sec)
                     .put("score", sScore)
+                    .put("recent_score", recent2h)
+                    .put("recent_count", recentCnt)
+                    .put("momentum", mom)
+                    .put("velocity", vel)
+                    .put("spark", spark)
                     .put("pos", sPos)
                     .put("neg", sNeg)
                     .put("neu", sNeu)
@@ -782,7 +885,11 @@ class MainActivity : Activity() {
                     .put("articles", arts)
             )
         }
-        secList.sortWith(compareByDescending<JSONObject> { kotlin.math.abs(it.optInt("score", 0)) }.thenByDescending { it.optInt("total", 0) })
+        recordSectorSnapshots(secList)
+        secList.sortWith(
+            compareByDescending<JSONObject> { kotlin.math.abs(it.optInt("momentum", 0)) * 2 + kotlin.math.abs(it.optInt("recent_score", 0)) }
+                .thenByDescending { kotlin.math.abs(it.optInt("score", 0)) }
+        )
         val sectorsArr = JSONArray().apply { secList.forEach { put(it) } }
         val summary = JSONObject()
             .put("net_score", net)
