@@ -338,7 +338,7 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis() / 1000L
         if (!force) {
             feedCache[key]?.let { (ts, arr) ->
-                if (now - ts < 15) return arr
+                if (now - ts < 2) return arr
             }
         }
         val futs = feeds.map { (u, src, rp) ->
