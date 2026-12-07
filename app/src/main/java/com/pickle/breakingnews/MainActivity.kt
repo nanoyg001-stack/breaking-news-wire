@@ -1069,6 +1069,27 @@ class MainActivity : Activity() {
             .put("fetched_at", System.currentTimeMillis() / 1000L)
     }
 
+    private data class SectorWeather(val code: String, val icon: String, val label: String, val desc: String)
+
+    private fun calcSectorWeather(score: Int, mom: Int, pos: Int, neg: Int, recentScore: Int): SectorWeather {
+        return when {
+            score <= -8 || (score <= -5 && mom <= -3) ->
+                SectorWeather("storm", "⛈️", "태풍 경보", "강한 악재가 겹쳐 오늘 태풍이 몰아칠 듯해요")
+            score <= -3 ->
+                SectorWeather("rain", "🌧️", "비 내림", "악재가 쌓여 오늘 비가 내릴 듯한 흐름이에요")
+            mom <= -4 || (recentScore <= -3 && score <= 1) ->
+                SectorWeather("shower", "🌦️", "소나기 주의", "방금 악재가 떨어져 갑작스런 소나기 주의")
+            score >= 8 && mom >= 0 ->
+                SectorWeather("sunny_max", "☀️", "아주 맑음", "호재가 연달아 들어와 오늘 아주 맑아요")
+            score >= 3 || (score >= 1 && mom >= 3) ->
+                SectorWeather("sunny", "🌤️", "맑음", "전반적으로 온기가 도는 맑은 전망이에요")
+            score in 1..2 ->
+                SectorWeather("partly", "⛅", "구름 조금", "호재가 살짝 앞서지만 아직 눈치 장세예요")
+            else ->
+                SectorWeather("cloudy", "☁️", "흐림", "뚜렷한 재료 없이 구름 낀 관망세예요")
+        }
+    }
+
     private fun handleSentiment(force: Boolean): JSONObject {
         val fKr = pool.submit(Callable { fetchKrTop(force) })
         val fGl = pool.submit(Callable { fetchGlobalTop(force) })
@@ -1099,6 +1120,7 @@ class MainActivity : Activity() {
                 }
             }
             val (mom, vel, spark) = getSectorMomentum(sec, sScore, list.size)
+            val w = calcSectorWeather(sScore, mom, sPos, sNeg, recent2h)
             list.sortWith(compareByDescending<JSONObject> { kotlin.math.abs(it.optInt("score", 0)) }.thenByDescending { it.optLong("ts", 0L) })
             val arts = JSONArray()
             for (j in 0 until minOf(6, list.size)) arts.put(list[j])
@@ -1111,6 +1133,10 @@ class MainActivity : Activity() {
                     .put("momentum", mom)
                     .put("velocity", vel)
                     .put("spark", spark)
+                    .put("weather_code", w.code)
+                    .put("weather_icon", w.icon)
+                    .put("weather_label", w.label)
+                    .put("weather_desc", w.desc)
                     .put("pos", sPos)
                     .put("neg", sNeg)
                     .put("neu", sNeu)
@@ -1125,12 +1151,25 @@ class MainActivity : Activity() {
                 .thenByDescending { kotlin.math.abs(it.optInt("score", 0)) }
         )
         val sectorsArr = JSONArray().apply { secList.forEach { put(it) } }
+        val sunnySec = secList.filter { it.optString("weather_code") in listOf("sunny_max", "sunny") }.map { it.optString("sector") }
+        val rainSec = secList.filter { it.optString("weather_code") in listOf("storm", "rain", "shower") }.map { it.optString("sector") }
+        val mktW = calcSectorWeather(net / 2, 0, pos, neg, net / 2)
+        val castParts = mutableListOf<String>()
+        if (sunnySec.isNotEmpty()) castParts.add("☀️ 맑음: ${sunnySec.take(2).joinToString("·")}")
+        if (rainSec.isNotEmpty()) castParts.add("🌧️ 비/태풍: ${rainSec.take(2).joinToString("·")}")
+        val mktCast = if (castParts.isEmpty()) "전 섹터 대체로 구름 낀 관망세예요." else castParts.joinToString("  |  ")
         val summary = JSONObject()
             .put("net_score", net)
             .put("pos", pos)
             .put("neg", neg)
             .put("neu", neu)
             .put("total", items.length())
+            .put("weather_icon", mktW.icon)
+            .put("weather_label", mktW.label)
+            .put("weather_cast", mktCast)
+            .put("sunny_count", sunnySec.size)
+            .put("cloudy_count", secList.size - sunnySec.size - rainSec.size)
+            .put("rain_count", rainSec.size)
         val board = JSONObject()
             .put("summary", summary)
             .put("sectors", sectorsArr)
