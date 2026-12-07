@@ -375,6 +375,39 @@
       color: var(--ink-sub);
     }
 
+    .stocks-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .stocks-lbl {
+      font-size: 0.68rem;
+      font-weight: 800;
+      color: var(--ink-sub);
+      margin-right: 2px;
+    }
+
+    .stocks-lbl.pos {
+      color: var(--accent);
+    }
+
+    .stocks-lbl.neg {
+      color: var(--kr-badge);
+    }
+
+    .stock-chip {
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+
     .kw-board-card {
       grid-column: 1 / -1;
       background: var(--surface);
@@ -1035,6 +1068,7 @@
         <button class="range-btn" type="button" data-tf="1h">1시간</button>
         <button class="range-btn" type="button" data-tf="1d">일봉</button>
         <button class="range-btn" type="button" data-tf="1wk">주봉</button>
+        <button class="range-btn" type="button" data-tf="1mo">월봉</button>
         <div class="chart-zoom-bar">
           <button id="zoomOutBtn" class="zoom-btn" type="button" aria-label="축소">−</button>
           <button id="zoomInBtn" class="zoom-btn" type="button" aria-label="확대">+</button>
@@ -1440,8 +1474,13 @@
         renderCandleWindow();
       });
 
-      function drawCandleChart(data) {
+      function drawCandleChart(data, resetZoom = false) {
         lastChartData = data;
+        if (resetZoom) {
+          const cnt = (data.candles || []).length;
+          chartZoom = cnt > 80 ? Math.min(4, cnt / 60) : 1;
+          chartPan = 1;
+        }
         renderCandleWindow();
       }
 
@@ -1453,6 +1492,7 @@
       }
 
       async function loadChart(sym, tf, silent = false) {
+        const isTfChange = !silent && (currentChartTf !== tf || !lastChartData || lastChartData.symbol !== sym);
         currentChartSym = sym;
         currentChartTf = tf;
         chartRanges.querySelectorAll(".range-btn").forEach((b) => {
@@ -1470,7 +1510,7 @@
             const arrow = data.is_up ? "▲" : data.is_down ? "▼" : "-";
             chartDelta.className = "ticker-delta " + cls;
             chartDelta.textContent = `${arrow} ${data.change} (${data.ratio}%)`;
-            drawCandleChart(data);
+            drawCandleChart(data, isTfChange);
           } else if (!silent) {
             chartBox.innerHTML = `<span style="color:var(--ink-sub);font-size:0.85rem;">차트를 불러오지 못했어요.</span>`;
           }
@@ -1552,6 +1592,12 @@
             const scCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "neu";
             const scTxt = sc > 0 ? `+${sc} 호재` : sc < 0 ? `${sc} 악재` : "0 중립";
             const reasonHtml = it.reason ? `<span class="reason-tag">${escapeHtml(it.reason)}</span>` : "";
+            const stArr = Array.isArray(it.stocks) ? it.stocks : [];
+            const stLblCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "";
+            const stLblTxt = sc > 0 ? "📈 관련주" : sc < 0 ? "📉 관련주" : "📌 관련주";
+            const stocksHtml = stArr.length
+              ? `<div class="stocks-row"><span class="stocks-lbl ${stLblCls}">${stLblTxt}</span>${stArr.map((st) => `<span class="stock-chip">${escapeHtml(st)}</span>`).join("")}</div>`
+              : "";
             return `
               <a class="news-card" href="${escapeHtml(it.link)}" target="_blank" rel="noopener noreferrer">
                 <div class="news-top">
@@ -1564,6 +1610,7 @@
                   <span class="time-ago">${formatTimeAgo(it.ts)}</span>
                 </div>
                 <h2 class="news-title">${escapeHtml(it.title)}</h2>
+                ${stocksHtml}
               </a>
             `;
           })
@@ -1694,6 +1741,10 @@
               })
               .join("");
 
+            const secStocks = Array.isArray(sec.stocks) && sec.stocks.length
+              ? `<div class="stocks-row" style="margin-top:4px;"><span class="stocks-lbl ${sec.score > 0 ? "pos" : sec.score < 0 ? "neg" : ""}">${sec.score > 0 ? "📈 수혜·관련주" : sec.score < 0 ? "📉 영향·관련주" : "📌 대표주"}</span>${sec.stocks.map((st) => `<span class="stock-chip">${escapeHtml(st)}</span>`).join("")}</div>`
+              : "";
+
             return `
               <div class="sector-card${flashCls}" onclick="this.classList.toggle('expanded')">
                 <div class="sector-head">
@@ -1707,6 +1758,7 @@
                   <span>기사 ${sec.total}건 (눌러서 주요 기사 보기)</span>
                   <span>+${sec.pos} / -${sec.neg}</span>
                 </div>
+                ${secStocks}
                 <div class="sector-articles">${minis}</div>
               </div>
             `;
