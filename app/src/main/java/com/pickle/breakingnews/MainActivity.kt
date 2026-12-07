@@ -293,7 +293,7 @@ class MainActivity : Activity() {
                     fetchGlobalTop(true)
                     fetchMarketIndices(true)
                 } catch (_: Exception) {}
-            }, 5, 5, TimeUnit.SECONDS)
+            }, 3, 3, TimeUnit.SECONDS)
         }
     }
 
@@ -369,6 +369,7 @@ class MainActivity : Activity() {
 
     private fun parsePubDate(raw: String): Long {
         if (raw.isBlank()) return System.currentTimeMillis() / 1000L
+        val normalized = raw.trim().replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
         val fmts = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z",
             "EEE, d MMM yyyy HH:mm:ss Z",
@@ -380,7 +381,7 @@ class MainActivity : Activity() {
             try {
                 val sdf = SimpleDateFormat(f, Locale.US)
                 sdf.timeZone = TimeZone.getTimeZone("UTC")
-                val d = sdf.parse(raw.trim())
+                val d = sdf.parse(normalized)
                 if (d != null) return d.time / 1000L
             } catch (_: Exception) {}
         }
@@ -647,19 +648,38 @@ class MainActivity : Activity() {
         return list
     }
 
-    private fun fetchFeedsParallel(key: String, feeds: List<Triple<String, String, Pair<String, Int>>>, maxItems: Int, force: Boolean): JSONArray {
+    private val relayBatchIndex = ConcurrentHashMap<String, Int>()
+
+    private fun fetchFeedsRelay(key: String, feeds: List<Triple<String, String, Pair<String, Int>>>, maxItems: Int, force: Boolean, batchSize: Int = 5): JSONArray {
         val now = System.currentTimeMillis() / 1000L
-        if (!force) {
-            feedCache[key]?.let { (_, arr) ->
-                return arr
-            }
+        val existing = feedCache[key]?.second
+        if (!force && existing != null) {
+            return existing
         }
-        val futs = feeds.map { (u, src, rp) ->
+        val batch = if (existing == null || existing.length() == 0) {
+            // First load: fetch initial core feeds together
+            feeds.take(minOf(10, feeds.size))
+        } else {
+            // Relay rotation: pick next batchSize feeds each cycle
+            val idx = relayBatchIndex[key] ?: 0
+            val outBatch = mutableListOf<Triple<String, String, Pair<String, Int>>>()
+            for (k in 0 until minOf(batchSize, feeds.size)) {
+                outBatch.add(feeds[(idx + k) % feeds.size])
+            }
+            relayBatchIndex[key] = (idx + batchSize) % feeds.size
+            outBatch
+        }
+        val futs = batch.map { (u, src, rp) ->
             pool.submit(Callable { fetchRss(u, src, rp.first, rp.second) })
         }
         val merged = mutableListOf<JSONObject>()
         for (f in futs) {
             try { merged.addAll(f.get()) } catch (_: Exception) {}
+        }
+        if (existing != null) {
+            for (i in 0 until existing.length()) {
+                merged.add(existing.getJSONObject(i))
+            }
         }
         merged.sortByDescending { it.optLong("ts", 0L) }
         val seen = HashSet<String>()
@@ -675,38 +695,57 @@ class MainActivity : Activity() {
         return out
     }
 
+    private fun fetchFeedsParallel(key: String, feeds: List<Triple<String, String, Pair<String, Int>>>, maxItems: Int, force: Boolean): JSONArray {
+        return fetchFeedsRelay(key, feeds, maxItems, force, feeds.size)
+    }
+
     private fun fetchKrTop(force: Boolean): JSONArray {
         val q = URLEncoder.encode("속보 OR 증시 OR 특징주 OR 급등 OR 급락 OR 공시 OR 합병 OR 수주 when:1d", "UTF-8")
         val feeds = listOf(
             Triple("https://www.yna.co.kr/rss/news.xml", "연합뉴스", "kr" to 50),
             Triple("https://www.yna.co.kr/rss/economy.xml", "연합뉴스 경제", "kr" to 45),
             Triple("https://www.yna.co.kr/rss/industry.xml", "연합뉴스 산업", "kr" to 35),
-            Triple("https://www.hankyung.com/feed/all-news", "한국경제", "kr" to 45),
-            Triple("https://www.hankyung.com/feed/finance", "한경 증권", "kr" to 45),
-            Triple("https://www.hankyung.com/feed/it", "한경 IT", "kr" to 30),
+            Triple("https://www.mk.co.kr/rss/30000001/", "매일경제", "kr" to 40),
             Triple("https://www.mk.co.kr/rss/30100041/", "매경 경제", "kr" to 40),
             Triple("https://www.mk.co.kr/rss/50200011/", "매경 증권", "kr" to 40),
+            Triple("https://www.mk.co.kr/rss/50100032/", "매경 기업", "kr" to 35),
+            Triple("https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER", "SBS 뉴스", "kr" to 29),
+            Triple("https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=02&plink=RSSREADER", "SBS 경제", "kr" to 29),
+            Triple("https://rss.donga.com/economy.xml", "동아 경제", "kr" to 40),
+            Triple("https://rss.donga.com/total.xml", "동아일보", "kr" to 35),
+            Triple("https://www.khan.co.kr/rss/rssdata/economy_news.xml", "경향 경제", "kr" to 35),
+            Triple("https://www.hani.co.kr/rss/economy/", "한겨레 경제", "kr" to 30),
+            Triple("https://www.fnnews.com/rss/r20/fn_realnews_all.xml", "파이낸셜뉴스", "kr" to 50),
+            Triple("https://www.fnnews.com/rss/r20/fn_realnews_stock.xml", "파이낸셜 증권", "kr" to 45),
+            Triple("https://rss.etnews.com/Section901.xml", "전자신문", "kr" to 30),
+            Triple("https://rss.etnews.com/Section902.xml", "전자신문 IT", "kr" to 30),
+            Triple("https://www.asiae.co.kr/rss/all.htm", "아시아경제", "kr" to 45),
             Triple("https://news.google.com/rss/search?q=$q&hl=ko&gl=KR&ceid=KR:ko", "실시간 속보", "kr" to 50),
             Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko", "경제", "kr" to 35),
             Triple("https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=ko&gl=KR&ceid=KR:ko", "테크·AI", "kr" to 30)
         )
-        return fetchFeedsParallel("kr_top", feeds, 220, force)
+        return fetchFeedsRelay("kr_top", feeds, 260, force, 6)
     }
 
     private fun fetchGlobalTop(force: Boolean): JSONArray {
         val q = URLEncoder.encode("stocks OR market OR breaking OR AI OR Fed OR earnings OR merger OR crypto when:1d", "UTF-8")
         val feeds = listOf(
-            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 50),
             Triple("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "global" to 30),
-            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 30),
+            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 35),
+            Triple("https://feeds.bbci.co.uk/news/technology/rss.xml", "BBC Tech", "global" to 25),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "CNBC", "global" to 30),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "CNBC Finance", "global" to 30),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "CNBC World", "global" to 30),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910", "CNBC Tech", "global" to 30),
-            Triple("https://finance.yahoo.com/news/rssindex", "Yahoo Finance", "global" to 35),
-            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "Global Biz", "global" to 30)
+            Triple("https://feeds.content.dowjones.io/public/rss/mw_topstories", "MarketWatch", "global" to 20),
+            Triple("https://www.investing.com/rss/news.rss", "Investing", "global" to 20),
+            Triple("https://techcrunch.com/feed/", "TechCrunch", "global" to 20),
+            Triple("https://www.theguardian.com/uk/business/rss", "Guardian Biz", "global" to 30),
+            Triple("https://rss.nytimes.com/services/xml/rss/nyt/Business.xml", "NYT Biz", "global" to 35),
+            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "Global Biz", "global" to 35),
+            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 40)
         )
-        return fetchFeedsParallel("global_top", feeds, 220, force)
+        return fetchFeedsRelay("global_top", feeds, 240, force, 5)
     }
 
     private fun mergeKrGlobal(kr: JSONArray, gl: JSONArray, limit: Int): JSONArray {
