@@ -1711,7 +1711,7 @@
                 </div>
                 <h2 class="news-title">${escapeHtml(it.title)}</h2>
                 ${stocksHtml}
-                <div class="teach-row" onclick="event.preventDefault();event.stopPropagation();">
+                <div class="teach-row">
                   <span class="teach-lbl">점수 교정 학습</span>
                   <button class="teach-btn" type="button" data-teach="1" data-title="${escapeHtml(it.title)}">📈 호재</button>
                   <button class="teach-btn" type="button" data-teach="0" data-title="${escapeHtml(it.title)}">⚖️ 중립</button>
@@ -2047,17 +2047,24 @@
         if (!btn) return;
         e.preventDefault();
         e.stopPropagation();
+        btn.style.background = "var(--ink)";
+        btn.style.color = "var(--surface)";
         const t = btn.getAttribute("data-title") || "";
         const target = btn.getAttribute("data-teach") || "0";
+        const lbl = target === "1" ? "호재" : target === "-1" ? "악재" : "중립";
+        showToast(`🧠 '${lbl}'로 학습 중...`);
         try {
           const res = await fetch(`api/learn?title=${encodeURIComponent(t)}&target=${encodeURIComponent(target)}`);
           const data = await res.json();
           if (data.ok) {
-            const lbl = target === "1" ? "호재" : target === "-1" ? "악재" : "중립";
             showToast(`🧠 '${lbl}'로 학습 완료! (누적 ${data.learned_count}개 패턴)`);
             fetchActiveTab(true);
+          } else {
+            showToast("학습 저장 실패");
           }
-        } catch (_) {}
+        } catch (_) {
+          showToast("학습 요청 오류");
+        }
       });
 
       async function loadLearnedModal() {
