@@ -1777,6 +1777,8 @@
       let prevSectorScores = {};
       let prevKnownLinks = new Set();
       let boardInitialized = false;
+      let recentJustIn = []; // { item, addedAt }
+      const expandedSectors = new Set();
 
       function renderBoard(board) {
         if (!board || !board.sectors) {
@@ -1791,6 +1793,7 @@
         const netCls = s.net_score > 0 ? "up" : s.net_score < 0 ? "down" : "flat";
         const netTxt = s.net_score > 0 ? `+${s.net_score}` : `${s.net_score}`;
 
+        const nowMs = Date.now();
         const newlyArrived = [];
         const currentLinks = new Set();
         board.sectors.forEach((sec) => {
@@ -1801,6 +1804,15 @@
             }
           });
         });
+        if (newlyArrived.length > 0) {
+          const existingLinks = new Set(recentJustIn.map((x) => x.item.link));
+          newlyArrived.forEach((item) => {
+            if (!existingLinks.has(item.link)) {
+              recentJustIn.unshift({ item, addedAt: nowMs });
+            }
+          });
+        }
+        recentJustIn = recentJustIn.filter((x) => nowMs - x.addedAt < 45000).slice(0, 8);
 
         let html = `
           <div class="board-summary">
@@ -1823,8 +1835,9 @@
           </div>
         `;
 
-        if (newlyArrived.length > 0) {
-          const itemsHtml = newlyArrived.slice(0, 4).map((a) => {
+        if (recentJustIn.length > 0) {
+          const itemsHtml = recentJustIn.map((entry) => {
+            const a = entry.item;
             const aCls = a.score > 0 ? "pos" : "neg";
             const aTxt = a.score > 0 ? `+${a.score}` : `${a.score}`;
             return `
@@ -1836,7 +1849,10 @@
           }).join("");
           html += `
             <div class="just-in-box">
-              <div class="just-in-title">⚡ 방금 새로 반영된 속보 (${newlyArrived.length}건)</div>
+              <div class="just-in-title" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>⚡ 방금 새로 반영된 속보 (${recentJustIn.length}건 · 45초 유지)</span>
+                <button type="button" id="clearJustInBtn" style="border:none;background:transparent;color:var(--ink-sub);font-weight:800;font-size:0.85rem;cursor:pointer;">×</button>
+              </div>
               ${itemsHtml}
             </div>
           `;
@@ -1944,8 +1960,9 @@
               ? `<div class="stocks-row" style="margin-top:4px;"><span class="stocks-lbl ${sec.score > 0 ? "pos" : sec.score < 0 ? "neg" : ""}">${sec.score > 0 ? "📈 수혜·관련주" : sec.score < 0 ? "📉 영향·관련주" : "📌 대표주"}</span>${sec.stocks.map((st) => `<span class="stock-chip">${escapeHtml(st)}</span>`).join("")}</div>`
               : "";
 
+            const isExp = expandedSectors.has(sec.sector) ? " expanded" : "";
             return `
-              <div class="sector-card${flashCls}" onclick="this.classList.toggle('expanded')">
+              <div class="sector-card${flashCls}${isExp}" data-sector-card="${escapeHtml(sec.sector)}">
                 <div class="sector-head">
                   <span class="sector-name">${escapeHtml(sec.sector)}</span>
                   <div style="display:flex;align-items:center;gap:6px;">
@@ -1971,6 +1988,24 @@
         boardInitialized = true;
 
         feedGrid.innerHTML = html;
+        const clearBtn = document.getElementById("clearJustInBtn");
+        if (clearBtn) {
+          clearBtn.addEventListener("click", () => {
+            recentJustIn = [];
+            renderBoard(board);
+          });
+        }
+        feedGrid.querySelectorAll("[data-sector-card]").forEach((cardEl) => {
+          cardEl.addEventListener("click", () => {
+            const name = cardEl.getAttribute("data-sector-card");
+            cardEl.classList.toggle("expanded");
+            if (cardEl.classList.contains("expanded")) {
+              expandedSectors.add(name);
+            } else {
+              expandedSectors.delete(name);
+            }
+          });
+        });
         feedGrid.querySelectorAll("[data-jump-kw]").forEach((el) => {
           el.addEventListener("click", () => {
             selectTab("kw:" + el.getAttribute("data-jump-kw"));
