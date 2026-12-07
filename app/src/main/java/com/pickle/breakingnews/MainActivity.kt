@@ -1,7 +1,11 @@
 package com.pickle.breakingnews
 
 import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.WebResourceRequest
@@ -27,13 +31,123 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
-    private val pool = Executors.newFixedThreadPool(10)
+    private lateinit var learnDb: LearnDbHelper
+    private val pool = Executors.newFixedThreadPool(14)
     private val transCache = ConcurrentHashMap<String, String>()
     private val feedCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
     private val idxCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
+    private val learnedWeights = ConcurrentHashMap<String, Pair<Double, Int>>()
+
+    private class LearnDbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "wire_learn.db", null, 1) {
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS learned_weights (phrase TEXT PRIMARY KEY, weight REAL NOT NULL, hits INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+        }
+        override fun onUpgrade(db: SQLiteDatabase, oldV: Int, newV: Int) {}
+    }
+
+    private fun loadLearnedFromDb() {
+        learnedWeights.clear()
+        val db = learnDb.readableDatabase
+        db.rawQuery("SELECT phrase, weight, hits FROM learned_weights ORDER BY ABS(weight) DESC, hits DESC", null).use { c ->
+            while (c.moveToNext()) {
+                learnedWeights[c.getString(0)] = c.getDouble(1) to c.getInt(2)
+            }
+        }
+    }
+
+    private val learnStopwords = setOf("속보", "오늘", "내일", "어제", "기자", "특징주", "관련", "위해", "대한", "통해", "따라", "에서", "으로", "까지", "부터", "한다", "했다", "있는", "없는", "된다", "됐다", "뉴스", "단독", "종합")
+
+    private fun extractPhrases(title: String): List<Pair<String, Double>> {
+        val cleaned = title.lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9가-힣\\s]"), " ")
+            .trim()
+        val tokens = cleaned.split(Regex("\\s+")).filter { it.length >= 2 && !learnStopwords.contains(it) }
+        val out = mutableListOf<Pair<String, Double>>()
+        for (t in tokens) out.add(t to 1.0)
+        for (i in 0 until tokens.size - 1) {
+            out.add("${tokens[i]} ${tokens[i + 1]}" to 2.0)
+        }
+        return out.distinctBy { it.first }
+    }
+
+    private fun handleLearn(title: String, target: Int): JSONObject {
+        val phrases = extractPhrases(title)
+        val db = learnDb.writableDatabase
+        val now = System.currentTimeMillis() / 1000L
+        val dir = when {
+            target > 0 -> 1.0
+            target < 0 -> -1.0
+            else -> 0.0
+        }
+        val learnedList = JSONArray()
+        for ((phrase, mult) in phrases) {
+            val cur = learnedWeights[phrase]
+            val oldW = cur?.first ?: 0.0
+            val oldHits = cur?.second ?: 0
+            val newW = if (dir == 0.0) {
+                oldW * 0.4
+            } else {
+                (oldW + dir * 0.75 * mult).coerceIn(-4.5, 4.5)
+            }
+            val cv = ContentValues().apply {
+                put("phrase", phrase)
+                put("weight", newW)
+                put("hits", oldHits + 1)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("learned_weights", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            learnedWeights[phrase] = newW to (oldHits + 1)
+            if (mult >= 1.5 || kotlin.math.abs(newW) >= 0.7) {
+                learnedList.put(phrase)
+            }
+        }
+        feedCache.clear()
+        val (_, newSc, newReason) = classifyAndScore(title, "")
+        return JSONObject()
+            .put("ok", true)
+            .put("score", newSc)
+            .put("reason", newReason)
+            .put("learned_count", learnedWeights.size)
+            .put("phrases", learnedList)
+    }
+
+    private fun handleLearnedList(): JSONObject {
+        val arr = JSONArray()
+        val entries = learnedWeights.entries.sortedWith(
+            compareByDescending<Map.Entry<String, Pair<Double, Int>>> { kotlin.math.abs(it.value.first) }
+                .thenByDescending { it.value.second }
+        )
+        for ((p, v) in entries.take(80)) {
+            arr.put(
+                JSONObject()
+                    .put("phrase", p)
+                    .put("weight", kotlin.math.round(v.first * 100.0) / 100.0)
+                    .put("hits", v.second)
+            )
+        }
+        return JSONObject().put("ok", true).put("items", arr)
+    }
+
+    private fun handleLearnedDelete(phrase: String): JSONObject {
+        val db = learnDb.writableDatabase
+        db.delete("learned_weights", "phrase = ?", arrayOf(phrase))
+        learnedWeights.remove(phrase)
+        feedCache.clear()
+        return JSONObject().put("ok", true)
+    }
+
+    private fun handleLearnedReset(): JSONObject {
+        val db = learnDb.writableDatabase
+        db.delete("learned_weights", null, null)
+        learnedWeights.clear()
+        feedCache.clear()
+        return JSONObject().put("ok", true)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        learnDb = LearnDbHelper(this)
+        loadLearnedFromDb()
         webView = WebView(this)
         setContentView(webView)
 
@@ -80,6 +194,17 @@ class MainActivity : Activity() {
                             val tf = u.getQueryParameter("tf") ?: u.getQueryParameter("interval") ?: "1m"
                             jsonResp(handleChart(sym, tf))
                         }
+                        path == "/api/learn" -> {
+                            val title = u.getQueryParameter("title") ?: ""
+                            val target = (u.getQueryParameter("target") ?: "0").toIntOrNull() ?: 0
+                            jsonResp(handleLearn(title, target))
+                        }
+                        path == "/api/learned" -> jsonResp(handleLearnedList())
+                        path == "/api/learned/delete" -> {
+                            val phrase = u.getQueryParameter("phrase") ?: ""
+                            jsonResp(handleLearnedDelete(phrase))
+                        }
+                        path == "/api/learned/reset" -> jsonResp(handleLearnedReset())
                         else -> null
                     }
                 } catch (e: Exception) {
@@ -183,11 +308,11 @@ class MainActivity : Activity() {
     )
 
     private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%", "합병 성사", "합병 확정", "인수 확정", "인수 완료", "빅딜", "자사주 소각", "어닝 서프라이즈", "독점 공급", "surge", "soar", "record high", "rally", "beat", "approval")
-    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어", "특허", "배당", "gain", "rise", "rebound", "upgrade", "growth")
-    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추", "무산", "결렬", "백지화", "불발", "좌초", "파기", "철회", "포기", "유상증자", "상장폐지", "거래정지", "과징금", "리콜", "plunge", "crash", "collapse", "bankrupt", "halt", "attack", "scrap", "called off", "terminated")
-    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려", "난항", "제동", "차질", "갈등", "축소", "둔화", "적신호", "먹구름", "불투명", "벌금", "배상", "drop", "fall", "slump", "fear", "tariff", "sanction", "loss", "delay", "stall", "lawsuit")
+    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어", "특허", "배당", "저평가", "밸류에이션 매력", "gain", "rise", "rebound", "upgrade", "growth")
+    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추", "무산", "결렬", "백지화", "불발", "좌초", "파기", "철회", "포기", "유상증자", "상장폐지", "거래정지", "과징금", "리콜", "피크아웃", "잣대 마비", "plunge", "crash", "collapse", "bankrupt", "halt", "attack", "scrap", "called off", "terminated")
+    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려", "난항", "제동", "차질", "갈등", "축소", "둔화", "적신호", "먹구름", "불투명", "벌금", "배상", "조정", "괴리", "고평가", "버블", "할인 압박", "논란", "숨고르기", "재고 부담", "차익 매물", "목표가 하향", "눈높이 하향", "가치평가 조정", "drop", "fall", "slump", "fear", "tariff", "sanction", "loss", "delay", "stall", "lawsuit", "correction", "bubble", "overvalued")
 
-    private val flipPositive = listOf("우려 해소", "불확실성 해소", "악재 해소", "악재 선반영", "하락 멈", "급락 진정", "위기 넘", "적자 탈출", "적자 축소", "흑자 전환", "규제 완화", "관세 면제", "제재 해제")
+    private val flipPositive = listOf("우려 해소", "불확실성 해소", "악재 해소", "악재 선반영", "하락 멈", "급락 진정", "위기 넘", "적자 탈출", "적자 축소", "흑자 전환", "규제 완화", "관세 면제", "제재 해제", "밸류에이션 부담 완화", "조정 마무리")
     private val flipNegative = listOf("상승 제한", "반등 제한", "급등 부담", "고점 부담", "차익 실현", "상승세 꺾", "강세 둔화", "호재 소멸", "성장 둔화", "기대 못 미쳐", "기대 하회", "어닝 쇼크", "합병 무산", "인수 무산", "계약 무산", "수주 무산", "상장 무산", "협상 결렬", "합병 철회", "인수 철회", "합병 백지화", "인수 백지화")
 
     private fun scoreTextRaw(text: String): Double {
@@ -289,7 +414,7 @@ class MainActivity : Activity() {
             if (idx > 2 && idx + sp.length < lowTitle.length - 2) {
                 val head = lowTitle.substring(0, idx)
                 val tail = lowTitle.substring(idx + sp.length)
-                titleScore = scoreTextRaw(head) * 0.5 + scoreTextRaw(tail) * 1.5
+                titleScore = scoreTextRaw(head) * 0.35 + scoreTextRaw(tail) * 1.7
                 splitUsed = true
                 reasons.add("역접분기")
                 break
@@ -339,6 +464,21 @@ class MainActivity : Activity() {
         } else if (rumorKws.any { lowTitle.contains(it) }) {
             total *= 0.75
             reasons.add("전망·예상")
+        }
+
+        // Branch 5: On-device self-learned phrase weights from SQLite
+        if (learnedWeights.isNotEmpty()) {
+            var learnedDelta = 0.0
+            for ((phrase, _) in extractPhrases(title)) {
+                val w = learnedWeights[phrase]?.first ?: 0.0
+                if (kotlin.math.abs(w) >= 0.25) {
+                    learnedDelta += w * 0.45
+                }
+            }
+            if (kotlin.math.abs(learnedDelta) >= 0.4) {
+                total += learnedDelta
+                reasons.add("🧠 학습반영")
+            }
         }
 
         val finalScore = kotlin.math.round(total).toInt().coerceIn(-5, 5)
