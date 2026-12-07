@@ -397,7 +397,9 @@ class MainActivity : Activity() {
 
     private fun parsePubDate(raw: String): Long {
         if (raw.isBlank()) return 0L
-        val normalized = raw.trim().replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
+        val normalized = raw.trim()
+            .replace(Regex("^([A-Za-z]{3}),(\\d)"), "$1, $2")
+            .replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
         val fmts = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z",
             "EEE, d MMM yyyy HH:mm:ss Z",
@@ -805,9 +807,22 @@ class MainActivity : Activity() {
         return fetchFeedsRelay(key, feeds, maxItems, force, feeds.size)
     }
 
+    private val dynamicSearchIndex = java.util.concurrent.atomic.AtomicInteger(0)
+    private val dynamicQueryPool = listOf(
+        "HBM4 OR 유리기판 OR CXL OR CoWoS when:1d",
+        "변압기 OR HVDC OR SMR OR 전고체배터리 when:1d",
+        "GLP-1 OR ADC OR 이중항체 OR FDA승인 when:1d",
+        "스테이블코인 OR 비트코인 OR STO OR 밸류업 when:1d",
+        "FOMC OR CPI OR PCE OR 환율 OR 관세 when:1d",
+        "K2전차 OR 한화오션 OR 휴머노이드 OR 스페이스X when:1d"
+    )
+
     private fun fetchKrTop(force: Boolean): JSONArray {
         val q = URLEncoder.encode("속보 OR 증시 OR 특징주 OR 급등 OR 급락 OR 공시 OR 합병 OR 수주 when:1d", "UTF-8")
+        val dynQ = URLEncoder.encode(dynamicQueryPool[dynamicSearchIndex.getAndIncrement() % dynamicQueryPool.size], "UTF-8")
         val feeds = listOf(
+            Triple("https://news.google.com/rss/search?q=$q&hl=ko&gl=KR&ceid=KR:ko", "실시간 속보", "kr" to 50),
+            Triple("https://news.google.com/rss/search?q=$dynQ&hl=ko&gl=KR&ceid=KR:ko", "초미세 탐지", "kr" to 30),
             Triple("https://www.yna.co.kr/rss/news.xml", "연합뉴스", "kr" to 50),
             Triple("https://www.yna.co.kr/rss/economy.xml", "연합뉴스 경제", "kr" to 45),
             Triple("https://www.yna.co.kr/rss/industry.xml", "연합뉴스 산업", "kr" to 35),
@@ -815,43 +830,42 @@ class MainActivity : Activity() {
             Triple("https://www.mk.co.kr/rss/30100041/", "매경 경제", "kr" to 40),
             Triple("https://www.mk.co.kr/rss/50200011/", "매경 증권", "kr" to 40),
             Triple("https://www.mk.co.kr/rss/50100032/", "매경 기업", "kr" to 35),
+            Triple("https://www.fnnews.com/rss/r20/fn_realnews_all.xml", "파이낸셜뉴스", "kr" to 50),
+            Triple("https://www.fnnews.com/rss/r20/fn_realnews_stock.xml", "파이낸셜 증권", "kr" to 45),
+            Triple("https://www.asiae.co.kr/rss/all.htm", "아시아경제", "kr" to 45),
             Triple("https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER", "SBS 뉴스", "kr" to 29),
             Triple("https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=02&plink=RSSREADER", "SBS 경제", "kr" to 29),
             Triple("https://rss.donga.com/economy.xml", "동아 경제", "kr" to 40),
             Triple("https://rss.donga.com/total.xml", "동아일보", "kr" to 35),
             Triple("https://www.khan.co.kr/rss/rssdata/economy_news.xml", "경향 경제", "kr" to 35),
             Triple("https://www.hani.co.kr/rss/economy/", "한겨레 경제", "kr" to 30),
-            Triple("https://www.fnnews.com/rss/r20/fn_realnews_all.xml", "파이낸셜뉴스", "kr" to 50),
-            Triple("https://www.fnnews.com/rss/r20/fn_realnews_stock.xml", "파이낸셜 증권", "kr" to 45),
             Triple("https://rss.etnews.com/Section901.xml", "전자신문", "kr" to 30),
             Triple("https://rss.etnews.com/Section902.xml", "전자신문 IT", "kr" to 30),
-            Triple("https://www.asiae.co.kr/rss/all.htm", "아시아경제", "kr" to 45),
-            Triple("https://news.google.com/rss/search?q=$q&hl=ko&gl=KR&ceid=KR:ko", "실시간 속보", "kr" to 50),
             Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko", "경제", "kr" to 35),
             Triple("https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=ko&gl=KR&ceid=KR:ko", "테크·AI", "kr" to 30)
         )
-        return fetchFeedsRelay("kr_top", feeds, 260, force, 6)
+        return fetchFeedsRelay("kr_top", feeds, 280, force, 7)
     }
 
     private fun fetchGlobalTop(force: Boolean): JSONArray {
         val q = URLEncoder.encode("stocks OR market OR breaking OR AI OR Fed OR earnings OR merger OR crypto when:1d", "UTF-8")
         val feeds = listOf(
-            Triple("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "global" to 30),
-            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 35),
-            Triple("https://feeds.bbci.co.uk/news/technology/rss.xml", "BBC Tech", "global" to 25),
+            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 45),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "CNBC", "global" to 30),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "CNBC Finance", "global" to 30),
+            Triple("https://feeds.content.dowjones.io/public/rss/mw_topstories", "MarketWatch", "global" to 20),
+            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 35),
+            Triple("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "global" to 30),
+            Triple("https://feeds.bbci.co.uk/news/technology/rss.xml", "BBC Tech", "global" to 25),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "CNBC World", "global" to 30),
             Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910", "CNBC Tech", "global" to 30),
-            Triple("https://feeds.content.dowjones.io/public/rss/mw_topstories", "MarketWatch", "global" to 20),
             Triple("https://www.investing.com/rss/news.rss", "Investing", "global" to 20),
             Triple("https://techcrunch.com/feed/", "TechCrunch", "global" to 20),
             Triple("https://www.theguardian.com/uk/business/rss", "Guardian Biz", "global" to 30),
             Triple("https://rss.nytimes.com/services/xml/rss/nyt/Business.xml", "NYT Biz", "global" to 35),
-            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "Global Biz", "global" to 35),
-            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 40)
+            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "Global Biz", "global" to 35)
         )
-        return fetchFeedsRelay("global_top", feeds, 240, force, 5)
+        return fetchFeedsRelay("global_top", feeds, 260, force, 6)
     }
 
     private val companyTokens = setOf("삼성전자", "삼성", "sk하이닉스", "하이닉스", "엔비디아", "lg에너지솔루션", "lg엔솔", "lg", "에코프로", "테슬라", "스페이스x", "애플", "구글", "아마존", "메타", "마이크로소프트", "현대차", "기아", "한화에어로", "한화에어로스페이스", "현대로템", "한화오션", "삼성바이오", "셀트리온", "알테오젠", "유한양행", "카카오", "네이버", "tsmc", "amd", "마이크론", "오픈ai", "비트코인")
