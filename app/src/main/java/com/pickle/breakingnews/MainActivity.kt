@@ -748,6 +748,74 @@ class MainActivity : Activity() {
         return fetchFeedsRelay("global_top", feeds, 240, force, 5)
     }
 
+    private val companyTokens = setOf("삼성전자", "삼성", "sk하이닉스", "하이닉스", "엔비디아", "lg에너지솔루션", "lg엔솔", "lg", "에코프로", "테슬라", "스페이스x", "애플", "구글", "아마존", "메타", "마이크로소프트", "현대차", "기아", "한화에어로", "한화에어로스페이스", "현대로템", "한화오션", "삼성바이오", "셀트리온", "알테오젠", "유한양행", "카카오", "네이버", "tsmc", "amd", "마이크론", "오픈ai", "비트코인")
+
+    private fun eventTokensOf(title: String): Pair<Set<String>, Set<String>> {
+        var clean = title.lowercase(Locale.ROOT)
+            .replace(Regex("\\s[-–—|]\\s[^-–—|]+$"), " ")
+            .replace(Regex("\\[(속보|단독|종합|특징주|공시|마켓뷰|1보|2보)\\]"), " ")
+            .replace(Regex("[^a-z0-9가-힣\\s]"), " ")
+        // Canonicalize common event synonyms so "논의 종료" == "무산" == "결렬"
+        clean = clean
+            .replace("논의 종료", "무산")
+            .replace("논의 중단", "무산")
+            .replace("합의 안 돼", "무산")
+            .replace("합의 안돼", "무산")
+            .replace("백지화", "무산")
+            .replace("결렬", "무산")
+            .replace("전면 중단", "생산중단")
+            .replace("생산 중단", "생산중단")
+            .replace("사이버 공격", "해킹")
+            .replace("랜섬웨어", "해킹")
+        val all = clean.split(Regex("\\s+")).filter { it.length >= 2 && !learnStopwords.contains(it) }
+        val companies = HashSet<String>()
+        val events = HashSet<String>()
+        for (t in all) {
+            if (companyTokens.contains(t)) companies.add(t) else events.add(t)
+        }
+        return companies to events
+    }
+
+    private fun dedupByEvent(list: List<JSONObject>, limit: Int): JSONArray {
+        val kept = mutableListOf<Triple<JSONObject, Set<String>, Set<String>>>()
+        val dupCounts = mutableListOf<Int>()
+        for (item in list) {
+            val (cSet, eSet) = eventTokensOf(item.optString("title", ""))
+            var matchedIdx = -1
+            if (eSet.isNotEmpty()) {
+                for (i in kept.indices) {
+                    val (_, kc, ke) = kept[i]
+                    val sharedEvent = eSet.intersect(ke).size
+                    if (sharedEvent >= 2) {
+                        val unionSize = eSet.union(ke).size
+                        val overlap = sharedEvent.toDouble() / maxOf(1, minOf(eSet.size, ke.size))
+                        val sameCompanyOrNoCompany = cSet.isEmpty() || kc.isEmpty() || cSet.intersect(kc).isNotEmpty()
+                        if (sameCompanyOrNoCompany && (overlap >= 0.5 || sharedEvent >= 3 || (sharedEvent >= 2 && unionSize <= 6))) {
+                            matchedIdx = i
+                            break
+                        }
+                    }
+                }
+            }
+            if (matchedIdx >= 0) {
+                dupCounts[matchedIdx] = dupCounts[matchedIdx] + 1
+            } else {
+                kept.add(Triple(item, cSet, eSet))
+                dupCounts.add(1)
+                if (kept.size >= limit) break
+            }
+        }
+        val out = JSONArray()
+        for (i in kept.indices) {
+            val obj = JSONObject(kept[i].first.toString())
+            if (dupCounts[i] > 1) {
+                obj.put("dup_count", dupCounts[i])
+            }
+            out.put(obj)
+        }
+        return out
+    }
+
     private fun mergeKrGlobal(kr: JSONArray, gl: JSONArray, limit: Int): JSONArray {
         val list = mutableListOf<JSONObject>()
         val seen = HashSet<String>()
@@ -760,9 +828,7 @@ class MainActivity : Activity() {
             if (seen.add(it.optString("id"))) list.add(it)
         }
         list.sortByDescending { it.optLong("ts", 0L) }
-        val out = JSONArray()
-        for (i in 0 until minOf(limit, list.size)) out.put(list[i])
-        return out
+        return dedupByEvent(list, limit)
     }
 
     private data class IdxDef(val sym: String, val label: String, val flag: String, val mult: Double)
