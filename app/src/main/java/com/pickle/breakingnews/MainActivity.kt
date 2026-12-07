@@ -212,7 +212,50 @@ class MainActivity : Activity() {
         return pts
     }
 
-    private fun classifyAndScore(title: String, desc: String = ""): Pair<String, Int> {
+    private val stockThemeRules = listOf(
+        listOf("hbm", "sk하이닉스", "하이닉스") to listOf("SK하이닉스", "한미반도체", "삼성전자", "엔비디아"),
+        listOf("삼성전자", "파운드리") to listOf("삼성전자", "하나마이크론", "리노공업", "원익IPS"),
+        listOf("엔비디아", "ai", "인공지능", "데이터센터") to listOf("엔비디아", "SK하이닉스", "이수페타시스", "TSMC"),
+        listOf("원전", "smr", "두산에너빌리티") to listOf("두산에너빌리티", "한전기술", "현대건설", "비에이치아이"),
+        listOf("전력", "변압기", "일렉트릭") to listOf("HD현대일렉트릭", "효성중공업", "LS ELECTRIC", "제룡전기"),
+        listOf("lg에너지솔루션", "lg엔솔", "배터리", "2차전지", "전고체", "에코프로") to listOf("LG에너지솔루션", "에코프로비엠", "포스코퓨처엠", "삼성SDI"),
+        listOf("로봇", "휴머노이드", "자율주행", "테슬라") to listOf("테슬라", "레인보우로보틱스", "두산로보틱스", "현대차"),
+        listOf("방산", "한화에어로", "현대로템", "lig넥스원") to listOf("한화에어로스페이스", "LIG넥스원", "현대로템", "한국항공우주"),
+        listOf("조선", "한화오션", "삼성중공업") to listOf("HD한국조선해양", "한화오션", "삼성중공업", "HD현대중공업"),
+        listOf("우주", "스페이스x", "spacex", "위성", "로켓") to listOf("한화에어로스페이스", "쎄트렉아이", "AP위성", "컨텍"),
+        listOf("비만치료제", "릴리", "노보", "신약", "임상", "fda", "바이오") to listOf("삼성바이오로직스", "셀트리온", "알테오젠", "유한양행"),
+        listOf("비트코인", "이더리움", "코인", "가상자산", "암호화폐") to listOf("우리기술투자", "한화투자증권", "코인베이스", "MSTR"),
+        listOf("해킹", "랜섬웨어", "사이버", "보안") to listOf("안랩", "지니언스", "샌즈랩", "크라우드스트라이크"),
+        listOf("유가", "wti", "브렌트", "석유", "호르무즈") to listOf("S-Oil", "흥구석유", "중앙에너비스", "GS"),
+        listOf("금값", "은값", "구리", "원자재") to listOf("고려아연", "풍산", "LS", "엘컴텍"),
+        listOf("금리", "연준", "fomc", "은행", "밸류업", "배당") to listOf("KB금융", "신한지주", "하나금융지주", "메리츠금융지주"),
+        listOf("환율", "달러", "수출", "관세") to listOf("현대차", "기아", "삼성전자", "HD현대일렉트릭")
+    )
+
+    private val sectorDefaultStocks = mapOf(
+        "반도체·AI" to listOf("삼성전자", "SK하이닉스", "한미반도체", "엔비디아"),
+        "2차전지·전력" to listOf("LG에너지솔루션", "에코프로비엠", "HD현대일렉트릭", "두산에너빌리티"),
+        "빅테크·로봇" to listOf("테슬라", "레인보우로보틱스", "현대차", "NAVER"),
+        "방산·조선·우주" to listOf("한화에어로스페이스", "한화오션", "LIG넥스원", "현대로템"),
+        "바이오·헬스" to listOf("삼성바이오로직스", "셀트리온", "알테오젠", "유한양행"),
+        "금융·코인" to listOf("KB금융", "신한지주", "우리기술투자", "한화투자증권"),
+        "거시·금리·환율" to listOf("KB금융", "현대차", "삼성전자", "KODEX 200"),
+        "원자재·에너지" to listOf("S-Oil", "풍산", "고려아연", "GS"),
+        "보안·사이버" to listOf("안랩", "지니언스", "샌즈랩", "파이오링크")
+    )
+
+    private fun findRelatedStocks(title: String, desc: String, sector: String): JSONArray {
+        val combined = "${title.lowercase(Locale.ROOT)} ${desc.lowercase(Locale.ROOT)}"
+        for ((kws, stocks) in stockThemeRules) {
+            if (kws.any { combined.contains(it) }) {
+                return JSONArray().apply { stocks.forEach { put(it) } }
+            }
+        }
+        val fallback = sectorDefaultStocks[sector] ?: emptyList()
+        return JSONArray().apply { fallback.forEach { put(it) } }
+    }
+
+    private fun classifyAndScore(title: String, desc: String = ""): Triple<String, Int, String> {
         val lowTitle = title.lowercase(Locale.ROOT)
         val lowDesc = desc.lowercase(Locale.ROOT)
         val combined = "$lowTitle $lowDesc"
@@ -233,6 +276,10 @@ class MainActivity : Activity() {
             }
         }
 
+        val reasons = mutableListOf<String>()
+        if (flipPositive.any { combined.contains(it) }) reasons.add("우려해소 반전")
+        if (flipNegative.any { combined.contains(it) }) reasons.add("부담·제한 반전")
+
         // Branch 1: Conjunction / clause splitting on title
         val splitters = listOf("에도 불구하고", "하지만", "반면", "그러나", "에도 ")
         var titleScore = 0.0
@@ -244,6 +291,7 @@ class MainActivity : Activity() {
                 val tail = lowTitle.substring(idx + sp.length)
                 titleScore = scoreTextRaw(head) * 0.5 + scoreTextRaw(tail) * 1.5
                 splitUsed = true
+                reasons.add("역접분기")
                 break
             }
         }
@@ -253,13 +301,21 @@ class MainActivity : Activity() {
 
         // Branch 2: Description context (0.5x weight so body reinforces or clarifies title)
         val descScore = if (lowDesc.isNotEmpty()) scoreTextRaw(lowDesc) * 0.5 else 0.0
+        if (kotlin.math.abs(descScore) >= 0.5) reasons.add("본문반영")
         var total = titleScore + descScore
 
         // Branch 3: Macro & sector-specific branching
-        if (combined.contains("금리 인하") || combined.contains("금리인하") || combined.contains("비둘기")) total += 1.5
-        if (combined.contains("금리 인상") || combined.contains("금리인상") || combined.contains("매파") || combined.contains("고금리 장기화")) total -= 1.5
+        if (combined.contains("금리 인하") || combined.contains("금리인하") || combined.contains("비둘기")) {
+            total += 1.5
+            reasons.add("금리완화")
+        }
+        if (combined.contains("금리 인상") || combined.contains("금리인상") || combined.contains("매파") || combined.contains("고금리 장기화")) {
+            total -= 1.5
+            reasons.add("금리긴축")
+        }
         if (combined.contains("유가 급등") || combined.contains("유가 상승")) {
             total += if (sector == "원자재·에너지") 1.5 else -1.0
+            reasons.add(if (sector == "원자재·에너지") "유가수혜" else "유가부담")
         }
 
         // Branch 4: News certainty multiplier (confirmed fundamentals vs rumors/forecasts)
@@ -267,11 +323,17 @@ class MainActivity : Activity() {
         val rumorKws = listOf("전망", "예상", "가능성", "관측", "추정", "검토", "우려", "루머")
         if (confirmedKws.any { combined.contains(it) }) {
             total *= 1.35
+            reasons.add("확정재료")
         } else if (rumorKws.any { lowTitle.contains(it) }) {
             total *= 0.75
+            reasons.add("전망·예상")
         }
 
-        return sector to kotlin.math.round(total).toInt().coerceIn(-5, 5)
+        val finalScore = kotlin.math.round(total).toInt().coerceIn(-5, 5)
+        if (reasons.isEmpty() && finalScore != 0) {
+            reasons.add(if (finalScore > 0) "호재 키워드" else "악재 키워드")
+        }
+        return Triple(sector, finalScore, reasons.distinct().take(2).joinToString("·"))
     }
 
     private fun fetchRss(urlStr: String, defaultSource: String, region: String, limit: Int): List<JSONObject> {
@@ -313,7 +375,8 @@ class MainActivity : Activity() {
                             inItem = false
                             if (title.isNotEmpty() && link.isNotEmpty()) {
                                 val koTitle = translateToKo(title)
-                                val (sec, sc) = classifyAndScore(koTitle, desc)
+                                val (sec, sc, reason) = classifyAndScore(koTitle, desc)
+                                val stocks = findRelatedStocks(koTitle, desc, sec)
                                 val obj = JSONObject()
                                 obj.put("id", link)
                                 obj.put("title", koTitle)
@@ -323,6 +386,8 @@ class MainActivity : Activity() {
                                 obj.put("ts", parsePubDate(pubDate))
                                 obj.put("sector", sec)
                                 obj.put("score", sc)
+                                obj.put("reason", reason)
+                                obj.put("stocks", stocks)
                                 list.add(obj)
                             }
                         }
@@ -549,6 +614,7 @@ class MainActivity : Activity() {
                     .put("neg", sNeg)
                     .put("neu", sNeu)
                     .put("total", list.size)
+                    .put("stocks", JSONArray().apply { (sectorDefaultStocks[sec] ?: emptyList()).forEach { put(it) } })
                     .put("articles", arts)
             )
         }
@@ -573,13 +639,14 @@ class MainActivity : Activity() {
 
     private fun handleChart(sym: String, iv: String): JSONObject {
         val range = when (iv) {
-            "1m" -> "1d"
-            "5m" -> "5d"
-            "15m" -> "5d"
-            "1h" -> "1mo"
-            "1d" -> "6mo"
-            "1wk" -> "2y"
-            else -> "5d"
+            "1m" -> "7d"
+            "5m" -> "1mo"
+            "15m" -> "1mo"
+            "1h" -> "6mo"
+            "1d" -> "5y"
+            "1wk" -> "10y"
+            "1mo" -> "max"
+            else -> "1mo"
         }
         val enc = URLEncoder.encode(sym, "UTF-8")
         val raw = httpGet("https://query1.finance.yahoo.com/v8/finance/chart/$enc?interval=$iv&range=$range", 5000)
