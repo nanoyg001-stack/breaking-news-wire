@@ -1603,7 +1603,7 @@
             <div class="board-sum-top">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span class="board-sum-title">실시간 속보 심리 지수</span>
-                <span class="live-badge"><span class="live-dot"></span>LIVE · 15초 자동 반영</span>
+                <span class="live-badge"><span class="live-dot"></span>LIVE · 2초 자동 반영</span>
               </div>
               <span class="board-sum-score ticker-delta ${netCls}">${netTxt}점</span>
             </div>
@@ -1871,12 +1871,18 @@
       if (initial.indices) renderIndices(initial.indices);
       selectTab(activeTab);
 
-      // Live 15-second auto-refresh for breaking news & sector scoreboard
-      setInterval(() => {
-        if (document.visibilityState === "visible") {
-          fetchActiveTab(false);
+      // Live 2-second auto-refresh for breaking news & sector scoreboard (with overlap guard)
+      let autoFetching = false;
+      setInterval(async () => {
+        if (document.visibilityState === "visible" && !autoFetching) {
+          autoFetching = true;
+          try {
+            await fetchActiveTab(false);
+          } finally {
+            autoFetching = false;
+          }
         }
-      }, 15000);
+      }, 2000);
     })();
   </script>
 </body>
