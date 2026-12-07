@@ -1032,7 +1032,43 @@
       font-size: 0.75rem;
       font-weight: 700;
       color: var(--ink);
-      opacity: 0.88;
+      opacity: 0.9;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .weather-badge {
+        background: rgba(15, 23, 42, 0.72);
+        color: #f8fafc;
+        border-color: rgba(255, 255, 255, 0.14);
+      }
+      .sector-card.w-sunny_max {
+        background: linear-gradient(135deg, #2d2108 0%, #3b2a0a 100%);
+        border-color: #92400e;
+      }
+      .sector-card.w-sunny {
+        background: linear-gradient(135deg, #0f2438 0%, #26210c 100%);
+        border-color: #0369a1;
+      }
+      .sector-card.w-partly {
+        background: linear-gradient(135deg, #16202e 0%, #1c2432 100%);
+        border-color: #334155;
+      }
+      .sector-card.w-cloudy {
+        background: linear-gradient(135deg, #181f29 0%, #1e2530 100%);
+        border-color: #334155;
+      }
+      .sector-card.w-shower {
+        background: linear-gradient(135deg, #14223a 0%, #2b161b 100%);
+        border-color: #1d4ed8;
+      }
+      .sector-card.w-rain {
+        background: linear-gradient(135deg, #111f38 0%, #172a4a 100%);
+        border-color: #2563eb;
+      }
+      .sector-card.w-storm {
+        background: linear-gradient(135deg, #2b1218 0%, #1a1830 100%);
+        border-color: #b91c1c;
+      }
     }
 
     .board-sum-score {
