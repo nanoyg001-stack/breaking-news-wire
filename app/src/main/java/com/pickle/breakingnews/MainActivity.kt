@@ -182,26 +182,96 @@ class MainActivity : Activity() {
         "보안·사이버" to listOf("해킹", "랜섬웨어", "사이버", "보안", "암호", "침해", "유출")
     )
 
-    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%")
-    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어")
-    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추")
-    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려")
+    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%", "surge", "soar", "record high", "rally", "beat", "approval")
+    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어", "gain", "rise", "rebound", "upgrade", "growth")
+    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추", "plunge", "crash", "collapse", "bankrupt", "halt", "attack")
+    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려", "drop", "fall", "slump", "fear", "tariff", "sanction", "loss")
 
-    private fun classifyAndScore(title: String): Pair<String, Int> {
-        val low = title.lowercase(Locale.ROOT)
+    private val flipPositive = listOf("우려 해소", "불확실성 해소", "악재 해소", "악재 선반영", "하락 멈", "급락 진정", "위기 넘", "적자 탈출", "적자 축소", "흑자 전환", "규제 완화", "관세 면제", "제재 해제")
+    private val flipNegative = listOf("상승 제한", "반등 제한", "급등 부담", "고점 부담", "차익 실현", "상승세 꺾", "강세 둔화", "호재 소멸", "성장 둔화", "기대 못 미쳐", "기대 하회", "어닝 쇼크")
+
+    private fun scoreTextRaw(text: String): Double {
+        var working = text
+        var pts = 0.0
+        for (p in flipPositive) {
+            if (working.contains(p)) {
+                pts += 2.0
+                working = working.replace(p, " ")
+            }
+        }
+        for (n in flipNegative) {
+            if (working.contains(n)) {
+                pts -= 2.0
+                working = working.replace(n, " ")
+            }
+        }
+        for (w in posStrong) if (working.contains(w)) pts += 2.0
+        for (w in posMed) if (working.contains(w)) pts += 1.0
+        for (w in negStrong) if (working.contains(w)) pts -= 2.0
+        for (w in negMed) if (working.contains(w)) pts -= 1.0
+        return pts
+    }
+
+    private fun classifyAndScore(title: String, desc: String = ""): Pair<String, Int> {
+        val lowTitle = title.lowercase(Locale.ROOT)
+        val lowDesc = desc.lowercase(Locale.ROOT)
+        val combined = "$lowTitle $lowDesc"
+
         var sector = "기타·일반"
         for ((secName, kws) in sectorRules) {
-            if (kws.any { low.contains(it) }) {
+            if (kws.any { lowTitle.contains(it) }) {
                 sector = secName
                 break
             }
         }
-        var pts = 0
-        for (w in posStrong) if (low.contains(w)) pts += 2
-        for (w in posMed) if (low.contains(w)) pts += 1
-        for (w in negStrong) if (low.contains(w)) pts -= 2
-        for (w in negMed) if (low.contains(w)) pts -= 1
-        return sector to pts.coerceIn(-5, 5)
+        if (sector == "기타·일반" && lowDesc.isNotEmpty()) {
+            for ((secName, kws) in sectorRules) {
+                if (kws.any { lowDesc.contains(it) }) {
+                    sector = secName
+                    break
+                }
+            }
+        }
+
+        // Branch 1: Conjunction / clause splitting on title
+        val splitters = listOf("에도 불구하고", "하지만", "반면", "그러나", "에도 ")
+        var titleScore = 0.0
+        var splitUsed = false
+        for (sp in splitters) {
+            val idx = lowTitle.indexOf(sp)
+            if (idx > 2 && idx + sp.length < lowTitle.length - 2) {
+                val head = lowTitle.substring(0, idx)
+                val tail = lowTitle.substring(idx + sp.length)
+                titleScore = scoreTextRaw(head) * 0.5 + scoreTextRaw(tail) * 1.5
+                splitUsed = true
+                break
+            }
+        }
+        if (!splitUsed) {
+            titleScore = scoreTextRaw(lowTitle)
+        }
+
+        // Branch 2: Description context (0.5x weight so body reinforces or clarifies title)
+        val descScore = if (lowDesc.isNotEmpty()) scoreTextRaw(lowDesc) * 0.5 else 0.0
+        var total = titleScore + descScore
+
+        // Branch 3: Macro & sector-specific branching
+        if (combined.contains("금리 인하") || combined.contains("금리인하") || combined.contains("비둘기")) total += 1.5
+        if (combined.contains("금리 인상") || combined.contains("금리인상") || combined.contains("매파") || combined.contains("고금리 장기화")) total -= 1.5
+        if (combined.contains("유가 급등") || combined.contains("유가 상승")) {
+            total += if (sector == "원자재·에너지") 1.5 else -1.0
+        }
+
+        // Branch 4: News certainty multiplier (confirmed fundamentals vs rumors/forecasts)
+        val confirmedKws = listOf("영업이익", "매출", "어닝", "수주", "계약", "fda", "승인", "배당", "자사주", "흑자", "공식", "확정", "체결")
+        val rumorKws = listOf("전망", "예상", "가능성", "관측", "추정", "검토", "우려", "루머")
+        if (confirmedKws.any { combined.contains(it) }) {
+            total *= 1.35
+        } else if (rumorKws.any { lowTitle.contains(it) }) {
+            total *= 0.75
+        }
+
+        return sector to kotlin.math.round(total).toInt().coerceIn(-5, 5)
     }
 
     private fun fetchRss(urlStr: String, defaultSource: String, region: String, limit: Int): List<JSONObject> {
@@ -215,6 +285,7 @@ class MainActivity : Activity() {
             var inItem = false
             var title = ""
             var link = ""
+            var desc = ""
             var pubDate = ""
             var src = defaultSource
             while (ev != XmlPullParser.END_DOCUMENT && list.size < limit) {
@@ -223,11 +294,12 @@ class MainActivity : Activity() {
                         val tag = xpp.name ?: ""
                         if (tag == "item") {
                             inItem = true
-                            title = ""; link = ""; pubDate = ""; src = defaultSource
+                            title = ""; link = ""; desc = ""; pubDate = ""; src = defaultSource
                         } else if (inItem) {
                             when (tag) {
                                 "title" -> title = xpp.nextText().trim()
                                 "link" -> link = xpp.nextText().trim()
+                                "description" -> desc = xpp.nextText().replace(Regex("<[^>]*>"), " ").trim()
                                 "pubDate" -> pubDate = xpp.nextText().trim()
                                 "source" -> {
                                     val s = xpp.nextText().trim()
@@ -241,7 +313,7 @@ class MainActivity : Activity() {
                             inItem = false
                             if (title.isNotEmpty() && link.isNotEmpty()) {
                                 val koTitle = translateToKo(title)
-                                val (sec, sc) = classifyAndScore(koTitle)
+                                val (sec, sc) = classifyAndScore(koTitle, desc)
                                 val obj = JSONObject()
                                 obj.put("id", link)
                                 obj.put("title", koTitle)
