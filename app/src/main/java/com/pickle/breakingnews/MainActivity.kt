@@ -77,8 +77,8 @@ class MainActivity : Activity() {
                         }
                         path == "/api/chart" -> {
                             val sym = u.getQueryParameter("symbol") ?: "^KS11"
-                            val iv = u.getQueryParameter("interval") ?: "5m"
-                            jsonResp(handleChart(sym, iv))
+                            val tf = u.getQueryParameter("tf") ?: u.getQueryParameter("interval") ?: "1m"
+                            jsonResp(handleChart(sym, tf))
                         }
                         else -> null
                     }
@@ -333,22 +333,24 @@ class MainActivity : Activity() {
         return out
     }
 
+    private data class IdxDef(val sym: String, val label: String, val flag: String, val mult: Double)
+
     private val indexDefs = listOf(
-        Triple("^KS11", "코스피", "index"),
-        Triple("^KQ11", "코스닥", "index"),
-        Triple("^IXIC", "나스닥", "index"),
-        Triple("^GSPC", "S&P500", "index"),
-        Triple("^DJI", "다우", "index"),
-        Triple("^N225", "닛케이225", "index"),
-        Triple("^HSI", "항셍", "index"),
-        Triple("^STOXX50E", "유로스톡스", "index"),
-        Triple("KRW=X", "원/달러", "fx"),
-        Triple("JPYKRW=X", "원/100엔", "fx"),
-        Triple("EURKRW=X", "원/유로", "fx"),
-        Triple("GC=F", "금", "cmd"),
-        Triple("SI=F", "은", "cmd"),
-        Triple("CL=F", "WTI유가", "cmd"),
-        Triple("HG=F", "구리", "cmd")
+        IdxDef("^KS11", "코스피", "🇰🇷", 1.0),
+        IdxDef("^KQ11", "코스닥", "🇰🇷", 1.0),
+        IdxDef("^IXIC", "나스닥", "🇺🇸", 1.0),
+        IdxDef("^GSPC", "S&P500", "🇺🇸", 1.0),
+        IdxDef("^DJI", "다우", "🇺🇸", 1.0),
+        IdxDef("^N225", "닛케이225", "🇯🇵", 1.0),
+        IdxDef("^HSI", "항셍", "🇭🇰", 1.0),
+        IdxDef("^STOXX50E", "유로스톡스", "🇪🇺", 1.0),
+        IdxDef("KRW=X", "원/달러", "💵", 1.0),
+        IdxDef("JPYKRW=X", "원/100엔", "💴", 100.0),
+        IdxDef("EURKRW=X", "원/유로", "💶", 1.0),
+        IdxDef("GC=F", "금", "🥇", 1.0),
+        IdxDef("SI=F", "은", "🥈", 1.0),
+        IdxDef("CL=F", "WTI유가", "🛢️", 1.0),
+        IdxDef("HG=F", "구리", "🟠", 1.0)
     )
 
     private fun fetchMarketIndices(force: Boolean): JSONArray {
@@ -356,27 +358,34 @@ class MainActivity : Activity() {
         if (!force) {
             idxCache["all"]?.let { (ts, arr) -> if (now - ts < 20) return arr }
         }
-        val futs = indexDefs.map { (sym, label, kind) ->
+        val futs = indexDefs.map { def ->
             pool.submit(Callable {
                 try {
-                    val enc = URLEncoder.encode(sym, "UTF-8")
+                    val enc = URLEncoder.encode(def.sym, "UTF-8")
                     val raw = httpGet("https://query1.finance.yahoo.com/v8/finance/chart/$enc?interval=5m&range=1d", 4000)
                     val res = JSONObject(raw).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
                     val meta = res.getJSONObject("meta")
-                    val price = meta.optDouble("regularMarketPrice", 0.0)
-                    val prev = meta.optDouble("chartPreviousClose", price)
-                    val mult = if (sym == "JPYKRW=X") 100.0 else 1.0
-                    val p = price * mult
-                    val pv = prev * mult
-                    val diff = p - pv
-                    val pct = if (pv != 0.0) (diff / pv) * 100.0 else 0.0
+                    val price = meta.optDouble("regularMarketPrice", 0.0) * def.mult
+                    val prev = meta.optDouble("chartPreviousClose", price / def.mult) * def.mult
+                    val diff = price - prev
+                    val ratio = if (prev != 0.0) (diff / prev) * 100.0 else 0.0
+                    val direction = when {
+                        diff > 0 -> "RISING"
+                        diff < 0 -> "FALLING"
+                        else -> "UNCHANGED"
+                    }
+                    val priceStr = String.format(Locale.US, "%,.2f", price)
+                    val changeStr = String.format(Locale.US, "%+,.2f", diff)
+                    val ratioStr = String.format(Locale.US, "%.2f", ratio)
                     JSONObject()
-                        .put("symbol", sym)
-                        .put("name", label)
-                        .put("kind", kind)
-                        .put("price", p)
-                        .put("diff", diff)
-                        .put("pct", pct)
+                        .put("symbol", def.sym)
+                        .put("label", def.label)
+                        .put("flag", def.flag)
+                        .put("mult", def.mult)
+                        .put("price", priceStr)
+                        .put("change", changeStr)
+                        .put("ratio", ratioStr)
+                        .put("direction", direction)
                 } catch (_: Exception) {
                     null
                 }
@@ -520,11 +529,11 @@ class MainActivity : Activity() {
                     .put("c", closes.getDouble(i) * mult)
             )
         }
-        val name = indexDefs.firstOrNull { it.first == sym }?.second ?: sym
+        val label = indexDefs.firstOrNull { it.sym == sym }?.label ?: sym
         return JSONObject()
             .put("ok", true)
             .put("symbol", sym)
-            .put("name", name)
+            .put("label", label)
             .put("interval", iv)
             .put("price", meta.optDouble("regularMarketPrice", 0.0) * mult)
             .put("prev", meta.optDouble("chartPreviousClose", 0.0) * mult)
