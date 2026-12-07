@@ -396,24 +396,27 @@ class MainActivity : Activity() {
     }
 
     private fun parsePubDate(raw: String): Long {
-        if (raw.isBlank()) return System.currentTimeMillis() / 1000L
+        if (raw.isBlank()) return 0L
         val normalized = raw.trim().replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
         val fmts = listOf(
             "EEE, dd MMM yyyy HH:mm:ss Z",
             "EEE, d MMM yyyy HH:mm:ss Z",
             "EEE, dd MMM yyyy HH:mm:ss z",
+            "EEE, d MMM yyyy HH:mm:ss z",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
-            "yyyy-MM-dd'T'HH:mm:ssZ"
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd HH:mm:ss Z",
+            "yyyy-MM-dd HH:mm:ss"
         )
         for (f in fmts) {
             try {
                 val sdf = SimpleDateFormat(f, Locale.US)
-                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                sdf.timeZone = TimeZone.getTimeZone(if (f == "yyyy-MM-dd HH:mm:ss") "Asia/Seoul" else "UTC")
                 val d = sdf.parse(normalized)
                 if (d != null) return d.time / 1000L
             } catch (_: Exception) {}
         }
-        return System.currentTimeMillis() / 1000L
+        return 0L
     }
 
     private val sectorRules = listOf(
@@ -849,16 +852,27 @@ class MainActivity : Activity() {
         }
 
         trust = trust.coerceIn(10, 100)
+        val nowSec = System.currentTimeMillis() / 1000L
+        val ts = item.optLong("ts", 0L)
+        val ageMin = if (ts <= 0L) 9999L else maxOf(0L, (nowSec - ts) / 60L)
+        val timeMult = when {
+            ageMin <= 30L -> 1.0
+            ageMin <= 120L -> 0.8
+            ageMin <= 360L -> 0.4
+            else -> 0.0
+        }
+        val trustMult = when {
+            trust >= 80 -> 1.0
+            trust >= 55 -> 0.8
+            else -> 0.35
+        }
         val rawScore = item.optInt("score", 0)
+        val combinedMult = trustMult * timeMult
         val weightedScore = when {
-            rawScore == 0 -> 0
-            trust >= 80 -> rawScore
-            trust >= 55 -> {
-                val s = kotlin.math.round(rawScore * 0.8).toInt()
-                if (s == 0) (if (rawScore > 0) 1 else -1) else s
-            }
+            rawScore == 0 || combinedMult <= 0.0 -> 0
+            combinedMult >= 0.99 -> rawScore
             else -> {
-                val s = kotlin.math.round(rawScore * 0.35).toInt()
+                val s = kotlin.math.round(rawScore * combinedMult).toInt()
                 if (s == 0) (if (rawScore > 0) 1 else -1) else s
             }
         }
@@ -871,6 +885,8 @@ class MainActivity : Activity() {
         item.put("trust_score", trust)
         item.put("trust_tier", trustTier)
         item.put("trust_note", tags.take(2).joinToString("·"))
+        item.put("age_min", ageMin)
+        item.put("is_fresh", ageMin <= 30L)
         if (weightedScore != rawScore) {
             item.put("raw_score", rawScore)
             item.put("score", weightedScore)
@@ -880,9 +896,12 @@ class MainActivity : Activity() {
     }
 
     private fun dedupByEvent(list: List<JSONObject>, limit: Int): JSONArray {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val freshCutoff = nowSec - 12L * 3600L
+        val recentList = list.filter { it.optLong("ts", 0L) >= freshCutoff }
         val kept = mutableListOf<Triple<JSONObject, Set<String>, Set<String>>>()
         val dupCounts = mutableListOf<Int>()
-        for (item in list) {
+        for (item in recentList) {
             val (cSet, eSet) = eventTokensOf(item.optString("title", ""))
             var matchedIdx = -1
             if (eSet.isNotEmpty()) {
