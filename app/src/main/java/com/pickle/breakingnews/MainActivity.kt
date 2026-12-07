@@ -1,0 +1,533 @@
+package com.pickle.breakingnews
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.ByteArrayInputStream
+import java.io.StringReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+class MainActivity : Activity() {
+    private lateinit var webView: WebView
+    private val pool = Executors.newFixedThreadPool(10)
+    private val transCache = ConcurrentHashMap<String, String>()
+    private val feedCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
+    private val idxCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        webView = WebView(this)
+        setContentView(webView)
+
+        val ws = webView.settings
+        ws.javaScriptEnabled = true
+        ws.domStorageEnabled = true
+        ws.databaseEnabled = true
+        ws.cacheMode = WebSettings.LOAD_DEFAULT
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val u = request?.url ?: return false
+                if (u.host == "local.wire") return false
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, u))
+                } catch (_: Exception) {}
+                return true
+            }
+
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val u = request?.url ?: return null
+                if (u.host != "local.wire") return null
+                val path = u.path ?: "/"
+
+                return try {
+                    when {
+                        path == "/" || path == "/index.html" -> {
+                            val bytes = assets.open("index.html").readBytes()
+                            WebResourceResponse("text/html", "UTF-8", ByteArrayInputStream(bytes))
+                        }
+                        path == "/api/load" -> jsonResp(handleLoad())
+                        path == "/api/news" -> {
+                            val tab = u.getQueryParameter("tab") ?: "all"
+                            val q = u.getQueryParameter("q") ?: ""
+                            val force = u.getQueryParameter("force") == "1"
+                            jsonResp(handleNews(tab, q, force))
+                        }
+                        path == "/api/sentiment" -> {
+                            val force = u.getQueryParameter("force") == "1"
+                            jsonResp(handleSentiment(force))
+                        }
+                        path == "/api/chart" -> {
+                            val sym = u.getQueryParameter("symbol") ?: "^KS11"
+                            val iv = u.getQueryParameter("interval") ?: "5m"
+                            jsonResp(handleChart(sym, iv))
+                        }
+                        else -> null
+                    }
+                } catch (e: Exception) {
+                    val err = JSONObject().put("ok", false).put("error", e.message ?: "error")
+                    jsonResp(err)
+                }
+            }
+        }
+
+        webView.loadUrl("https://local.wire/index.html")
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (this::webView.isInitialized && webView.canGoBack()) {
+            webView.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    private fun jsonResp(obj: JSONObject): WebResourceResponse {
+        val headers = HashMap<String, String>()
+        headers["Access-Control-Allow-Origin"] = "*"
+        headers["Cache-Control"] = "no-store"
+        return WebResourceResponse(
+            "application/json",
+            "UTF-8",
+            200,
+            "OK",
+            headers,
+            ByteArrayInputStream(obj.toString().toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    private fun httpGet(urlStr: String, timeoutMs: Int = 5500): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        conn.requestMethod = "GET"
+        conn.connectTimeout = timeoutMs
+        conn.readTimeout = timeoutMs
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+        return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
+    private fun hasHangul(s: String): Boolean {
+        for (ch in s) {
+            if (ch in '\uAC00'..'\uD7A3') return true
+        }
+        return false
+    }
+
+    private fun translateToKo(text: String): String {
+        if (text.isBlank() || hasHangul(text)) return text
+        transCache[text]?.let { return it }
+        return try {
+            val q = URLEncoder.encode(text, "UTF-8")
+            val body = httpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ko&dt=t&q=$q", 3000)
+            val arr = JSONArray(body).getJSONArray(0)
+            val sb = StringBuilder()
+            for (i in 0 until arr.length()) {
+                sb.append(arr.getJSONArray(i).getString(0))
+            }
+            val res = sb.toString().trim().ifEmpty { text }
+            transCache[text] = res
+            res
+        } catch (_: Exception) {
+            text
+        }
+    }
+
+    private fun parsePubDate(raw: String): Long {
+        if (raw.isBlank()) return System.currentTimeMillis() / 1000L
+        val fmts = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm:ss z",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ssZ"
+        )
+        for (f in fmts) {
+            try {
+                val sdf = SimpleDateFormat(f, Locale.US)
+                sdf.timeZone = TimeZone.getTimeZone("UTC")
+                val d = sdf.parse(raw.trim())
+                if (d != null) return d.time / 1000L
+            } catch (_: Exception) {}
+        }
+        return System.currentTimeMillis() / 1000L
+    }
+
+    private val sectorRules = listOf(
+        "반도체·AI" to listOf("삼성전자", "sk하이닉스", "하이닉스", "엔비디아", "tsmc", "브로드컴", "amd", "마이크론", "hbm", "반도체", "파운드리", "asml", "오픈ai", "앤트로픽", "ai", "인공지능", "데이터센터", "전력반도체", "팔란티어", "오라클", "어도비", "스노우플레이크"),
+        "2차전지·전력" to listOf("lg에너지솔루션", "lg엔솔", "에코프로", "배터리", "2차전지", "전고체", "ess", "원전", "smr", "전력", "변압기", "일렉트릭", "에너빌리티", "태양광"),
+        "빅테크·로봇" to listOf("애플", "구글", "아마존", "메타", "마이크로소프트", "테슬라", "넷플릭스", "자율주행", "로봇", "로보틱스", "휴머노이드", "양자컴퓨터", "양자암호", "아이온큐"),
+        "방산·조선·우주" to listOf("한화에어로", "현대로템", "lig넥스원", "방산", "조선", "한화오션", "삼성중공업", "스페이스x", "spacex", "로켓", "우주", "위성", "드론", "uam"),
+        "바이오·헬스" to listOf("삼성바이오", "셀트리온", "알테오젠", "유한양행", "비만치료제", "바이오", "제약", "신약", "임상", "fda", "릴리", "노보", "치료제"),
+        "금융·코인" to listOf("비트코인", "이더리움", "솔라나", "리플", "코인", "가상자산", "암호화폐", "스테이블코인", "은행", "증권", "보험", "밸류업", "배당", "ipo", "상장", "etf", "공매도"),
+        "거시·금리·환율" to listOf("코스피", "코스닥", "나스닥", "s&p", "다우", "월스트리트", "연준", "fomc", "금리", "물가", "cpi", "고용", "환율", "달러", "엔화", "유로", "관세", "수출", "성장률", "경제", "증시", "주식", "채권"),
+        "원자재·에너지" to listOf("유가", "wti", "브렌트", "금값", "은값", "구리", "원자재", "석유", "유조선", "호르무즈", "에너지"),
+        "보안·사이버" to listOf("해킹", "랜섬웨어", "사이버", "보안", "암호", "침해", "유출")
+    )
+
+    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%")
+    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어")
+    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추")
+    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려")
+
+    private fun classifyAndScore(title: String): Pair<String, Int> {
+        val low = title.lowercase(Locale.ROOT)
+        var sector = "기타·일반"
+        for ((secName, kws) in sectorRules) {
+            if (kws.any { low.contains(it) }) {
+                sector = secName
+                break
+            }
+        }
+        var pts = 0
+        for (w in posStrong) if (low.contains(w)) pts += 2
+        for (w in posMed) if (low.contains(w)) pts += 1
+        for (w in negStrong) if (low.contains(w)) pts -= 2
+        for (w in negMed) if (low.contains(w)) pts -= 1
+        return sector to pts.coerceIn(-5, 5)
+    }
+
+    private fun fetchRss(urlStr: String, defaultSource: String, region: String, limit: Int): List<JSONObject> {
+        val list = mutableListOf<JSONObject>()
+        try {
+            val xml = httpGet(urlStr, 5000)
+            val factory = XmlPullParserFactory.newInstance()
+            val xpp = factory.newPullParser()
+            xpp.setInput(StringReader(xml))
+            var ev = xpp.eventType
+            var inItem = false
+            var title = ""
+            var link = ""
+            var pubDate = ""
+            var src = defaultSource
+            while (ev != XmlPullParser.END_DOCUMENT && list.size < limit) {
+                when (ev) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = xpp.name ?: ""
+                        if (tag == "item") {
+                            inItem = true
+                            title = ""; link = ""; pubDate = ""; src = defaultSource
+                        } else if (inItem) {
+                            when (tag) {
+                                "title" -> title = xpp.nextText().trim()
+                                "link" -> link = xpp.nextText().trim()
+                                "pubDate" -> pubDate = xpp.nextText().trim()
+                                "source" -> {
+                                    val s = xpp.nextText().trim()
+                                    if (s.isNotEmpty()) src = s
+                                }
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (xpp.name == "item" && inItem) {
+                            inItem = false
+                            if (title.isNotEmpty() && link.isNotEmpty()) {
+                                val koTitle = translateToKo(title)
+                                val (sec, sc) = classifyAndScore(koTitle)
+                                val obj = JSONObject()
+                                obj.put("id", link)
+                                obj.put("title", koTitle)
+                                obj.put("link", link)
+                                obj.put("source", src)
+                                obj.put("region", region)
+                                obj.put("ts", parsePubDate(pubDate))
+                                obj.put("sector", sec)
+                                obj.put("score", sc)
+                                list.add(obj)
+                            }
+                        }
+                    }
+                }
+                ev = xpp.next()
+            }
+        } catch (_: Exception) {}
+        return list
+    }
+
+    private fun fetchFeedsParallel(key: String, feeds: List<Triple<String, String, Pair<String, Int>>>, maxItems: Int, force: Boolean): JSONArray {
+        val now = System.currentTimeMillis() / 1000L
+        if (!force) {
+            feedCache[key]?.let { (ts, arr) ->
+                if (now - ts < 15) return arr
+            }
+        }
+        val futs = feeds.map { (u, src, rp) ->
+            pool.submit(Callable { fetchRss(u, src, rp.first, rp.second) })
+        }
+        val merged = mutableListOf<JSONObject>()
+        for (f in futs) {
+            try { merged.addAll(f.get()) } catch (_: Exception) {}
+        }
+        merged.sortByDescending { it.optLong("ts", 0L) }
+        val seen = HashSet<String>()
+        val out = JSONArray()
+        for (it in merged) {
+            val id = it.optString("id")
+            if (seen.add(id)) {
+                out.put(it)
+                if (out.length() >= maxItems) break
+            }
+        }
+        feedCache[key] = now to out
+        return out
+    }
+
+    private fun fetchKrTop(force: Boolean): JSONArray {
+        val q = URLEncoder.encode("속보 OR 증시 OR 특징주 when:1d", "UTF-8")
+        val feeds = listOf(
+            Triple("https://www.yna.co.kr/rss/news.xml", "연합뉴스", "kr" to 50),
+            Triple("https://www.yna.co.kr/rss/economy.xml", "연합뉴스 경제", "kr" to 40),
+            Triple("https://www.hankyung.com/feed/all-news", "한국경제", "kr" to 40),
+            Triple("https://www.hankyung.com/feed/finance", "한경 증권", "kr" to 40),
+            Triple("https://news.google.com/rss/search?q=$q&hl=ko&gl=KR&ceid=KR:ko", "실시간 속보", "kr" to 40),
+            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko", "경제", "kr" to 30)
+        )
+        return fetchFeedsParallel("kr_top", feeds, 150, force)
+    }
+
+    private fun fetchGlobalTop(force: Boolean): JSONArray {
+        val q = URLEncoder.encode("stocks OR market OR breaking OR AI when:1d", "UTF-8")
+        val feeds = listOf(
+            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 40),
+            Triple("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "global" to 25),
+            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 25),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "CNBC", "global" to 25),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "CNBC Finance", "global" to 25),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "CNBC World", "global" to 25)
+        )
+        return fetchFeedsParallel("global_top", feeds, 150, force)
+    }
+
+    private fun mergeKrGlobal(kr: JSONArray, gl: JSONArray, limit: Int): JSONArray {
+        val list = mutableListOf<JSONObject>()
+        val seen = HashSet<String>()
+        for (i in 0 until kr.length()) {
+            val it = kr.getJSONObject(i)
+            if (seen.add(it.optString("id"))) list.add(it)
+        }
+        for (i in 0 until gl.length()) {
+            val it = gl.getJSONObject(i)
+            if (seen.add(it.optString("id"))) list.add(it)
+        }
+        list.sortByDescending { it.optLong("ts", 0L) }
+        val out = JSONArray()
+        for (i in 0 until minOf(limit, list.size)) out.put(list[i])
+        return out
+    }
+
+    private val indexDefs = listOf(
+        Triple("^KS11", "코스피", "index"),
+        Triple("^KQ11", "코스닥", "index"),
+        Triple("^IXIC", "나스닥", "index"),
+        Triple("^GSPC", "S&P500", "index"),
+        Triple("^DJI", "다우", "index"),
+        Triple("^N225", "닛케이225", "index"),
+        Triple("^HSI", "항셍", "index"),
+        Triple("^STOXX50E", "유로스톡스", "index"),
+        Triple("KRW=X", "원/달러", "fx"),
+        Triple("JPYKRW=X", "원/100엔", "fx"),
+        Triple("EURKRW=X", "원/유로", "fx"),
+        Triple("GC=F", "금", "cmd"),
+        Triple("SI=F", "은", "cmd"),
+        Triple("CL=F", "WTI유가", "cmd"),
+        Triple("HG=F", "구리", "cmd")
+    )
+
+    private fun fetchMarketIndices(force: Boolean): JSONArray {
+        val now = System.currentTimeMillis() / 1000L
+        if (!force) {
+            idxCache["all"]?.let { (ts, arr) -> if (now - ts < 20) return arr }
+        }
+        val futs = indexDefs.map { (sym, label, kind) ->
+            pool.submit(Callable {
+                try {
+                    val enc = URLEncoder.encode(sym, "UTF-8")
+                    val raw = httpGet("https://query1.finance.yahoo.com/v8/finance/chart/$enc?interval=5m&range=1d", 4000)
+                    val res = JSONObject(raw).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+                    val meta = res.getJSONObject("meta")
+                    val price = meta.optDouble("regularMarketPrice", 0.0)
+                    val prev = meta.optDouble("chartPreviousClose", price)
+                    val mult = if (sym == "JPYKRW=X") 100.0 else 1.0
+                    val p = price * mult
+                    val pv = prev * mult
+                    val diff = p - pv
+                    val pct = if (pv != 0.0) (diff / pv) * 100.0 else 0.0
+                    JSONObject()
+                        .put("symbol", sym)
+                        .put("name", label)
+                        .put("kind", kind)
+                        .put("price", p)
+                        .put("diff", diff)
+                        .put("pct", pct)
+                } catch (_: Exception) {
+                    null
+                }
+            })
+        }
+        val arr = JSONArray()
+        for (f in futs) {
+            try { f.get()?.let { arr.put(it) } } catch (_: Exception) {}
+        }
+        idxCache["all"] = now to arr
+        return arr
+    }
+
+    private fun handleLoad(): JSONObject {
+        val fKr = pool.submit(Callable { fetchKrTop(false) })
+        val fGl = pool.submit(Callable { fetchGlobalTop(false) })
+        val fIx = pool.submit(Callable { fetchMarketIndices(false) })
+        val kr = fKr.get()
+        val gl = fGl.get()
+        val all = mergeKrGlobal(kr, gl, 40)
+        val krSlice = JSONArray().apply { for (i in 0 until minOf(20, kr.length())) put(kr.get(i)) }
+        val glSlice = JSONArray().apply { for (i in 0 until minOf(20, gl.length())) put(gl.get(i)) }
+        return JSONObject()
+            .put("all", all)
+            .put("kr", krSlice)
+            .put("global_news", glSlice)
+            .put("indices", fIx.get())
+    }
+
+    private fun handleNews(tab: String, q: String, force: Boolean): JSONObject {
+        val fIx = pool.submit(Callable { fetchMarketIndices(force) })
+        val items = when (tab) {
+            "kr" -> fetchKrTop(force)
+            "global" -> fetchGlobalTop(force)
+            "keyword" -> {
+                val enc = URLEncoder.encode(q, "UTF-8")
+                val feeds = listOf(
+                    Triple("https://news.google.com/rss/search?q=$enc&hl=ko&gl=KR&ceid=KR:ko", "Google KR", "kr" to 35),
+                    Triple("https://news.google.com/rss/search?q=$enc&hl=en-US&gl=US&ceid=US:en", "Google Global", "global" to 25)
+                )
+                fetchFeedsParallel("kw:$q", feeds, 60, force)
+            }
+            else -> {
+                val fKr = pool.submit(Callable { fetchKrTop(force) })
+                val fGl = pool.submit(Callable { fetchGlobalTop(force) })
+                mergeKrGlobal(fKr.get(), fGl.get(), 200)
+            }
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("items", items)
+            .put("indices", fIx.get())
+            .put("cached", false)
+            .put("fetched_at", System.currentTimeMillis() / 1000L)
+    }
+
+    private fun handleSentiment(force: Boolean): JSONObject {
+        val fKr = pool.submit(Callable { fetchKrTop(force) })
+        val fGl = pool.submit(Callable { fetchGlobalTop(force) })
+        val fIx = pool.submit(Callable { fetchMarketIndices(force) })
+        val items = mergeKrGlobal(fKr.get(), fGl.get(), 200)
+
+        var net = 0; var pos = 0; var neg = 0; var neu = 0
+        val buckets = LinkedHashMap<String, MutableList<JSONObject>>()
+        for (i in 0 until items.length()) {
+            val it = items.getJSONObject(i)
+            val sec = it.optString("sector", "기타·일반")
+            val sc = it.optInt("score", 0)
+            net += sc
+            if (sc > 0) pos++ else if (sc < 0) neg++ else neu++
+            buckets.getOrPut(sec) { mutableListOf() }.add(it)
+        }
+        val secList = mutableListOf<JSONObject>()
+        for ((sec, list) in buckets) {
+            var sScore = 0; var sPos = 0; var sNeg = 0; var sNeu = 0
+            for (a in list) {
+                val sc = a.optInt("score", 0)
+                sScore += sc
+                if (sc > 0) sPos++ else if (sc < 0) sNeg++ else sNeu++
+            }
+            list.sortWith(compareByDescending<JSONObject> { kotlin.math.abs(it.optInt("score", 0)) }.thenByDescending { it.optLong("ts", 0L) })
+            val arts = JSONArray()
+            for (j in 0 until minOf(6, list.size)) arts.put(list[j])
+            secList.add(
+                JSONObject()
+                    .put("sector", sec)
+                    .put("score", sScore)
+                    .put("pos", sPos)
+                    .put("neg", sNeg)
+                    .put("neu", sNeu)
+                    .put("total", list.size)
+                    .put("articles", arts)
+            )
+        }
+        secList.sortWith(compareByDescending<JSONObject> { kotlin.math.abs(it.optInt("score", 0)) }.thenByDescending { it.optInt("total", 0) })
+        val sectorsArr = JSONArray().apply { secList.forEach { put(it) } }
+        val summary = JSONObject()
+            .put("net_score", net)
+            .put("pos", pos)
+            .put("neg", neg)
+            .put("neu", neu)
+            .put("total", items.length())
+        val board = JSONObject().put("summary", summary).put("sectors", sectorsArr)
+        return JSONObject()
+            .put("ok", true)
+            .put("indices", fIx.get())
+            .put("board", board)
+            .put("fetched_at", System.currentTimeMillis() / 1000L)
+    }
+
+    private fun handleChart(sym: String, iv: String): JSONObject {
+        val range = when (iv) {
+            "1m" -> "1d"
+            "5m" -> "5d"
+            "15m" -> "5d"
+            "1h" -> "1mo"
+            "1d" -> "6mo"
+            "1wk" -> "2y"
+            else -> "5d"
+        }
+        val enc = URLEncoder.encode(sym, "UTF-8")
+        val raw = httpGet("https://query1.finance.yahoo.com/v8/finance/chart/$enc?interval=$iv&range=$range", 5000)
+        val res = JSONObject(raw).getJSONObject("chart").getJSONArray("result").getJSONObject(0)
+        val meta = res.getJSONObject("meta")
+        val tsArr = res.getJSONArray("timestamp")
+        val quote = res.getJSONObject("indicators").getJSONArray("quote").getJSONObject(0)
+        val opens = quote.getJSONArray("open")
+        val highs = quote.getJSONArray("high")
+        val lows = quote.getJSONArray("low")
+        val closes = quote.getJSONArray("close")
+        val mult = if (sym == "JPYKRW=X") 100.0 else 1.0
+        val candles = JSONArray()
+        for (i in 0 until tsArr.length()) {
+            if (opens.isNull(i) || closes.isNull(i)) continue
+            candles.put(
+                JSONObject()
+                    .put("t", tsArr.getLong(i))
+                    .put("o", opens.getDouble(i) * mult)
+                    .put("h", highs.getDouble(i) * mult)
+                    .put("l", lows.getDouble(i) * mult)
+                    .put("c", closes.getDouble(i) * mult)
+            )
+        }
+        val name = indexDefs.firstOrNull { it.first == sym }?.second ?: sym
+        return JSONObject()
+            .put("ok", true)
+            .put("symbol", sym)
+            .put("name", name)
+            .put("interval", iv)
+            .put("price", meta.optDouble("regularMarketPrice", 0.0) * mult)
+            .put("prev", meta.optDouble("chartPreviousClose", 0.0) * mult)
+            .put("candles", candles)
+    }
+}
