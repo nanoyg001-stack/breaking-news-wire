@@ -1017,18 +1017,24 @@ class MainActivity : Activity() {
             .put("indices", fIx.get())
     }
 
+    private fun dedupArray(arr: JSONArray, limit: Int): JSONArray {
+        val list = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
+        return dedupByEvent(list, limit)
+    }
+
     private fun handleNews(tab: String, q: String, force: Boolean): JSONObject {
         val fIx = pool.submit(Callable { fetchMarketIndices(force) })
         val items = when (tab) {
-            "kr" -> fetchKrTop(force)
-            "global" -> fetchGlobalTop(force)
-            "keyword" -> {
+            "kr" -> dedupArray(fetchKrTop(force), 220)
+            "global" -> dedupArray(fetchGlobalTop(force), 200)
+            "kw", "keyword" -> {
                 val enc = URLEncoder.encode(q, "UTF-8")
                 val feeds = listOf(
                     Triple("https://news.google.com/rss/search?q=$enc&hl=ko&gl=KR&ceid=KR:ko", "Google KR", "kr" to 35),
                     Triple("https://news.google.com/rss/search?q=$enc&hl=en-US&gl=US&ceid=US:en", "Google Global", "global" to 25)
                 )
-                fetchFeedsParallel("kw:$q", feeds, 60, force)
+                dedupArray(fetchFeedsParallel("kw:$q", feeds, 60, force), 60)
             }
             else -> {
                 val fKr = pool.submit(Callable { fetchKrTop(force) })
