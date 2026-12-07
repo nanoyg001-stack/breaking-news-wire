@@ -306,8 +306,120 @@
 
     .chart-ranges {
       display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .chart-zoom-bar {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .zoom-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .zoom-btn:active {
+      background: var(--border);
+    }
+
+    .score-filter-row {
+      display: flex;
       gap: 6px;
       margin-bottom: 12px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .score-filter-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .filter-chip {
+      flex: 0 0 auto;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-sub);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .filter-chip.active {
+      background: var(--ink);
+      color: var(--surface);
+      border-color: var(--ink);
+    }
+
+    .reason-tag {
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: #F2F0EB;
+      color: var(--ink-sub);
+    }
+
+    .kw-board-card {
+      grid-column: 1 / -1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .kw-board-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.84rem;
+      font-weight: 800;
+      color: var(--ink);
+    }
+
+    .kw-board-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 7px;
+    }
+
+    .kw-board-item {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+      gap: 6px;
+    }
+
+    .kw-board-name {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .range-btn {
@@ -892,6 +1004,13 @@
       <div id="kwManageList" class="kw-manage-list"></div>
     </section>
 
+    <div id="scoreFilterRow" class="score-filter-row" aria-label="호재 악재 필터">
+      <button class="filter-chip active" type="button" data-sf="all">전체</button>
+      <button class="filter-chip" type="button" data-sf="pos">📈 호재 (+)</button>
+      <button class="filter-chip" type="button" data-sf="neg">📉 악재 (-)</button>
+      <button class="filter-chip" type="button" data-sf="strong">🔥 강한 재료 (±3↑)</button>
+    </div>
+
     <main id="feedGrid" class="feed-grid">
       <div class="state-box">속보를 불러오고 있어요...</div>
     </main>
@@ -916,6 +1035,11 @@
         <button class="range-btn" type="button" data-tf="1h">1시간</button>
         <button class="range-btn" type="button" data-tf="1d">일봉</button>
         <button class="range-btn" type="button" data-tf="1wk">주봉</button>
+        <div class="chart-zoom-bar">
+          <button id="zoomOutBtn" class="zoom-btn" type="button" aria-label="축소">−</button>
+          <button id="zoomInBtn" class="zoom-btn" type="button" aria-label="확대">+</button>
+          <button id="zoomResetBtn" class="zoom-btn" type="button" aria-label="전체">전체</button>
+        </div>
       </div>
       <div id="chartBox" class="chart-box"></div>
       <div class="chart-hover-info">
@@ -1176,12 +1300,23 @@
           .join("");
       }
 
-      function drawCandleChart(data) {
-        const bars = data.candles || [];
-        if (bars.length < 2) {
+      let chartZoom = 1;
+      let chartPan = 1; // 0 = oldest, 1 = latest
+      let lastChartData = null;
+
+      function renderCandleWindow() {
+        const data = lastChartData;
+        if (!data) return;
+        const allBars = data.candles || [];
+        if (allBars.length < 2) {
           chartBox.innerHTML = `<span style="color:var(--ink-sub);font-size:0.85rem;">캔들 데이터가 부족해요.</span>`;
           return;
         }
+        const visCount = Math.max(8, Math.round(allBars.length / chartZoom));
+        const maxStart = Math.max(0, allBars.length - visCount);
+        const startIdx = Math.min(maxStart, Math.max(0, Math.round(maxStart * chartPan)));
+        const bars = allBars.slice(startIdx, startIdx + visCount);
+
         const W = 500;
         const H = 205;
         const padX = 10;
@@ -1192,13 +1327,14 @@
         const maxV = Math.max(...highs);
         const span = maxV - minV || 1;
         const stepX = (W - padX * 2) / bars.length;
-        const bodyW = Math.max(2.2, Math.min(9, stepX * 0.64));
+        const bodyW = Math.max(2.2, Math.min(14, stepX * 0.66));
 
         function yOf(v) {
           return H - padY - ((v - minV) / span) * (H - padY * 2);
         }
 
-        chartMinMax.textContent = `저 ${minV.toLocaleString()} · 고 ${maxV.toLocaleString()}`;
+        const zoomLabel = chartZoom > 1.05 ? ` · ${chartZoom.toFixed(1)}x` : "";
+        chartMinMax.textContent = `저 ${minV.toLocaleString()} · 고 ${maxV.toLocaleString()}${zoomLabel}`;
         chartCursorVal.textContent = "";
 
         let svgParts = "";
@@ -1243,10 +1379,70 @@
           chartCursorVal.textContent = `${timeStr} 시${b.o.toLocaleString()} 고${b.h.toLocaleString()} 저${b.l.toLocaleString()} 종${b.c.toLocaleString()}`;
         }
 
-        svg.addEventListener("pointerdown", (e) => updateCursor(e.clientX));
-        svg.addEventListener("pointermove", (e) => {
-          if (e.buttons > 0 || e.pointerType === "mouse") updateCursor(e.clientX);
+        let pinchStartDist = 0;
+        let pinchStartZoom = 1;
+        let panStartX = 0;
+        let panStartVal = 1;
+
+        svg.addEventListener("touchstart", (e) => {
+          if (e.touches.length === 2) {
+            pinchStartDist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            pinchStartZoom = chartZoom;
+          } else if (e.touches.length === 1) {
+            panStartX = e.touches[0].clientX;
+            panStartVal = chartPan;
+            updateCursor(e.touches[0].clientX);
+          }
+        }, { passive: true });
+
+        svg.addEventListener("touchmove", (e) => {
+          if (e.touches.length === 2 && pinchStartDist > 0) {
+            const dist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            chartZoom = Math.max(1, Math.min(6, pinchStartZoom * (dist / pinchStartDist)));
+            renderCandleWindow();
+          } else if (e.touches.length === 1) {
+            if (chartZoom > 1.05) {
+              const dx = e.touches[0].clientX - panStartX;
+              const rect = svg.getBoundingClientRect();
+              chartPan = Math.max(0, Math.min(1, panStartVal - (dx / Math.max(1, rect.width)) * (1 / (chartZoom - 1)) * 1.4));
+              renderCandleWindow();
+            } else {
+              updateCursor(e.touches[0].clientX);
+            }
+          }
+        }, { passive: true });
+
+        svg.addEventListener("pointerdown", (e) => {
+          if (e.pointerType === "mouse") updateCursor(e.clientX);
         });
+        svg.addEventListener("pointermove", (e) => {
+          if (e.pointerType === "mouse" && e.buttons > 0) updateCursor(e.clientX);
+        });
+      }
+
+      document.getElementById("zoomInBtn").addEventListener("click", () => {
+        chartZoom = Math.min(6, chartZoom * 1.4);
+        renderCandleWindow();
+      });
+      document.getElementById("zoomOutBtn").addEventListener("click", () => {
+        chartZoom = Math.max(1, chartZoom / 1.4);
+        renderCandleWindow();
+      });
+      document.getElementById("zoomResetBtn").addEventListener("click", () => {
+        chartZoom = 1;
+        chartPan = 1;
+        renderCandleWindow();
+      });
+
+      function drawCandleChart(data) {
+        lastChartData = data;
+        renderCandleWindow();
       }
 
       function stopChartTimer() {
@@ -1296,6 +1492,8 @@
       tickerStrip.addEventListener("click", (e) => {
         const card = e.target.closest("[data-sym]");
         if (!card) return;
+        chartZoom = 1;
+        chartPan = 1;
         chartTitle.textContent = card.getAttribute("data-label");
         chartBackdrop.classList.add("open");
         loadChart(card.getAttribute("data-sym"), currentChartTf);
@@ -1317,25 +1515,50 @@
         if (e.target === chartBackdrop) closeChart();
       });
 
+      let activeScoreFilter = "all";
+      let lastNewsItems = [];
+      const scoreFilterRow = document.getElementById("scoreFilterRow");
+
+      scoreFilterRow.addEventListener("click", (e) => {
+        const chip = e.target.closest("[data-sf]");
+        if (!chip) return;
+        activeScoreFilter = chip.getAttribute("data-sf");
+        scoreFilterRow.querySelectorAll(".filter-chip").forEach((c) => {
+          c.classList.toggle("active", c.getAttribute("data-sf") === activeScoreFilter);
+        });
+        renderNews(lastNewsItems);
+      });
+
       function renderNews(items, label) {
-        countText.textContent = (items ? items.length : 0) + "건";
-        if (!items || items.length === 0) {
-          feedGrid.innerHTML = `<div class="state-box">표시할 속보가 없어요. 다른 키워드나 새로고침을 눌러 보세요.</div>`;
+        lastNewsItems = items || [];
+        let filtered = lastNewsItems;
+        if (activeScoreFilter === "pos") {
+          filtered = lastNewsItems.filter((it) => (it.score || 0) > 0);
+        } else if (activeScoreFilter === "neg") {
+          filtered = lastNewsItems.filter((it) => (it.score || 0) < 0);
+        } else if (activeScoreFilter === "strong") {
+          filtered = lastNewsItems.filter((it) => Math.abs(it.score || 0) >= 3);
+        }
+        countText.textContent = filtered.length + "건";
+        if (!filtered || filtered.length === 0) {
+          feedGrid.innerHTML = `<div class="state-box">조건에 맞는 속보가 없어요. 필터나 키워드를 바꿔 보세요.</div>`;
           return;
         }
-        feedGrid.innerHTML = items
+        feedGrid.innerHTML = filtered
           .map((it) => {
             const regCls = it.region === "kr" ? "kr" : "global";
             const regTxt = it.region === "kr" ? "KR" : "GLOBAL";
             const sc = typeof it.score === "number" ? it.score : 0;
             const scCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "neu";
             const scTxt = sc > 0 ? `+${sc} 호재` : sc < 0 ? `${sc} 악재` : "0 중립";
+            const reasonHtml = it.reason ? `<span class="reason-tag">${escapeHtml(it.reason)}</span>` : "";
             return `
               <a class="news-card" href="${escapeHtml(it.link)}" target="_blank" rel="noopener noreferrer">
                 <div class="news-top">
                   <div class="badge-group">
                     <span class="region-tag ${regCls}">${regTxt}</span>
                     <span class="score-pill ${scCls}">${scTxt}</span>
+                    ${reasonHtml}
                     <span class="source-name">${escapeHtml(it.source || "")}</span>
                   </div>
                   <span class="time-ago">${formatTimeAgo(it.ts)}</span>
@@ -1415,6 +1638,38 @@
           `;
         }
 
+        const myKws = loadKeywords();
+        const pool = board.all_articles || [];
+        if (myKws.length > 0 && pool.length > 0) {
+          const kwCards = myKws
+            .map((kw) => {
+              const qLow = kw.q.toLowerCase();
+              const matched = pool.filter((a) => (a.title || "").toLowerCase().includes(qLow));
+              if (matched.length === 0) return null;
+              const sumSc = matched.reduce((acc, a) => acc + (a.score || 0), 0);
+              const kCls = sumSc > 0 ? "pos" : sumSc < 0 ? "neg" : "neu";
+              const kTxt = sumSc > 0 ? `+${sumSc}` : `${sumSc}`;
+              return `
+                <div class="kw-board-item" data-jump-kw="${escapeHtml(kw.id)}">
+                  <span class="kw-board-name">#${escapeHtml(kw.q)} (${matched.length})</span>
+                  <span class="score-pill ${kCls}">${kTxt}</span>
+                </div>
+              `;
+            })
+            .filter(Boolean);
+          if (kwCards.length > 0) {
+            html += `
+              <div class="kw-board-card">
+                <div class="kw-board-head">
+                  <span>⭐ 내 키워드 실시간 점수판</span>
+                  <span style="font-size:0.72rem;color:var(--ink-sub);font-weight:600;">눌러서 뉴스 보기</span>
+                </div>
+                <div class="kw-board-list">${kwCards.join("")}</div>
+              </div>
+            `;
+          }
+        }
+
         html += board.sectors
           .map((sec) => {
             const scCls = sec.score > 0 ? "pos" : sec.score < 0 ? "neg" : "neu";
@@ -1464,6 +1719,11 @@
         boardInitialized = true;
 
         feedGrid.innerHTML = html;
+        feedGrid.querySelectorAll("[data-jump-kw]").forEach((el) => {
+          el.addEventListener("click", () => {
+            selectTab("kw:" + el.getAttribute("data-jump-kw"));
+          });
+        });
       }
 
       async function fetchActiveTab(force = false) {
@@ -1534,6 +1794,7 @@
       function selectTab(tabKey) {
         activeTab = tabKey;
         sessionStorage.setItem("active_tab", tabKey);
+        scoreFilterRow.style.display = tabKey === "board" ? "none" : "flex";
         renderTabs();
         if (tabKey === "board") {
           feedGrid.innerHTML = `<div class="state-box">200개 속보를 섹터별로 점수 매기는 중...</div>`;
