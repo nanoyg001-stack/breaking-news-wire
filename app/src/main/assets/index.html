@@ -1,0 +1,1622 @@
+<!DOCTYPE html>
+<html lang="ko" data-wide>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>실시간 속보 와이어</title>
+  <style>
+    :root {
+      --bg: #F6F5F1;
+      --surface: #FFFFFF;
+      --surface-muted: #EFECE5;
+      --ink: #121417;
+      --ink-sub: #5E646E;
+      --border: #E2DFD7;
+      --accent: #D92D20;
+      --accent-soft: rgba(217, 45, 32, 0.10);
+      --kr-badge: #1D4ED8;
+      --kr-bg: rgba(29, 78, 216, 0.09);
+      --gl-badge: #047857;
+      --gl-bg: rgba(4, 120, 87, 0.09);
+      --chip-active: #121417;
+      --chip-active-ink: #FFFFFF;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0D0F12;
+        --surface: #15181E;
+        --surface-muted: #1E222B;
+        --ink: #F2F4F7;
+        --ink-sub: #98A2B3;
+        --border: #262B35;
+        --accent: #FF5147;
+        --accent-soft: rgba(255, 81, 71, 0.14);
+        --kr-badge: #60A5FA;
+        --kr-bg: rgba(96, 165, 250, 0.14);
+        --gl-badge: #34D399;
+        --gl-bg: rgba(52, 211, 153, 0.14);
+        --chip-active: #F2F4F7;
+        --chip-active-ink: #0D0F12;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px 16px calc(28px + env(safe-area-inset-bottom));
+      min-width: 0;
+    }
+
+    /* Masthead */
+    .masthead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 2px solid var(--ink);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent);
+      flex-shrink: 0;
+      box-shadow: 0 0 0 0 rgba(217, 45, 32, 0.55);
+      animation: pulse 1.8s infinite;
+    }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0.55); }
+      70% { box-shadow: 0 0 0 7px rgba(217, 45, 32, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0); }
+    }
+
+    .brand-title {
+      font-family: "Hahmlet", "Pretendard", serif;
+      font-weight: 800;
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+      margin: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn-icon {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .btn-icon:active {
+      transform: scale(0.97);
+    }
+
+    .btn-icon.spinning svg {
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    /* Market Ticker Strip */
+    .ticker-strip {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      margin-top: 10px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      min-width: 0;
+      padding-bottom: 2px;
+    }
+
+    .ticker-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .ticker-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 8px 12px;
+      min-width: 112px;
+      flex-shrink: 0;
+      cursor: pointer;
+      text-align: left;
+      font-family: inherit;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+
+    .ticker-card:active {
+      transform: scale(0.97);
+    }
+
+    .ticker-card:hover {
+      border-color: var(--ink-sub);
+    }
+
+    .ticker-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .ticker-name {
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--ink-sub);
+      white-space: nowrap;
+    }
+
+    .ticker-price {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .ticker-delta {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.7rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .ticker-delta.up {
+      color: var(--accent);
+    }
+
+    .ticker-delta.down {
+      color: var(--kr-badge);
+    }
+
+    .ticker-delta.flat {
+      color: var(--ink-sub);
+    }
+
+    /* Chart Modal */
+    .chart-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 100;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0;
+    }
+
+    @media (min-width: 640px) {
+      .chart-backdrop {
+        align-items: center;
+        padding: 20px;
+      }
+    }
+
+    .chart-backdrop.open {
+      display: flex;
+    }
+
+    .chart-sheet {
+      width: 100%;
+      max-width: 540px;
+      background: var(--surface);
+      border-radius: 20px 20px 0 0;
+      padding: 18px 18px calc(22px + env(safe-area-inset-bottom));
+      border-top: 1px solid var(--border);
+    }
+
+    @media (min-width: 640px) {
+      .chart-sheet {
+        border-radius: 18px;
+        border: 1px solid var(--border);
+        padding-bottom: 20px;
+      }
+    }
+
+    .chart-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .chart-title {
+      font-size: 1.05rem;
+      font-weight: 800;
+      margin: 0 0 2px;
+    }
+
+    .chart-price-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-family: "JetBrains Mono", monospace;
+    }
+
+    .chart-big-price {
+      font-size: 1.35rem;
+      font-weight: 800;
+    }
+
+    .chart-close {
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--ink);
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      font-size: 1.1rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .chart-ranges {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .range-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink-sub);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .range-btn.active {
+      background: var(--chip-active);
+      color: var(--chip-active-ink);
+      border-color: var(--chip-active);
+    }
+
+    .chart-box {
+      position: relative;
+      width: 100%;
+      height: 210px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+
+    .chart-hover-info {
+      display: flex;
+      justify-content: space-between;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.72rem;
+      color: var(--ink-sub);
+      margin-top: 8px;
+      min-height: 16px;
+    }
+
+    /* Sub-meta bar */
+    .meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.72rem;
+      color: var(--ink-sub);
+      padding: 8px 0 10px;
+    }
+
+    /* Tabs */
+    .tabs-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      margin-bottom: 12px;
+    }
+
+    .tabs-scroll {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      min-width: 0;
+      flex: 1;
+      padding: 2px 0;
+    }
+
+    .tabs-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tab-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: 999px;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .tab-chip.active {
+      background: var(--chip-active);
+      color: var(--chip-active-ink);
+      border-color: var(--chip-active);
+    }
+
+    .tab-del {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      font-size: 0.75rem;
+      line-height: 1;
+      opacity: 0.65;
+      background: rgba(128, 128, 128, 0.18);
+    }
+
+    .tab-chip.active .tab-del {
+      background: rgba(255, 255, 255, 0.22);
+      opacity: 0.9;
+    }
+
+    .btn-add-kw {
+      flex-shrink: 0;
+      border: 1px dashed var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 700;
+      padding: 7px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* Keyword Adder Panel */
+    .kw-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+
+    .kw-panel.open {
+      display: block;
+    }
+
+    .kw-form {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .kw-input {
+      flex: 1;
+      min-width: 0;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.92rem;
+      padding: 9px 12px;
+      border-radius: 10px;
+      outline: none;
+    }
+
+    .kw-input:focus {
+      border-color: var(--ink);
+    }
+
+    .kw-lang-select {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 9px 8px;
+      border-radius: 10px;
+    }
+
+    .kw-submit {
+      border: none;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 700;
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .kw-manage-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .kw-manage-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface-muted);
+      color: var(--ink);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .kw-manage-pill button {
+      border: none;
+      background: none;
+      color: var(--accent);
+      font-weight: 800;
+      font-size: 0.9rem;
+      cursor: pointer;
+      padding: 0 2px;
+      line-height: 1;
+    }
+
+    /* News Feed */
+    .feed-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    @media (min-width: 720px) {
+      .feed-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 12px;
+      }
+    }
+
+    .news-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 15px;
+      text-decoration: none;
+      color: inherit;
+      transition: border-color 0.15s, transform 0.1s;
+    }
+
+    .news-card:active {
+      transform: scale(0.99);
+    }
+
+    .news-card:hover {
+      border-color: var(--ink-sub);
+    }
+
+    .news-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .badge-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .region-tag {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+
+    .region-tag.kr {
+      color: var(--kr-badge);
+      background: var(--kr-bg);
+    }
+
+    .region-tag.global {
+      color: var(--gl-badge);
+      background: var(--gl-bg);
+    }
+
+    .source-name {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-sub);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .time-ago {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.72rem;
+      color: var(--ink-sub);
+      flex-shrink: 0;
+    }
+
+    .news-title {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 700;
+      line-height: 1.42;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      word-break: keep-all;
+    }
+
+    .score-pill {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.7rem;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+
+    .score-pill.pos {
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .score-pill.neg {
+      color: var(--kr-badge);
+      background: var(--kr-bg);
+    }
+
+    .score-pill.neu {
+      color: var(--ink-sub);
+      background: var(--surface-muted);
+    }
+
+    /* Sector Scoreboard */
+    .board-summary {
+      grid-column: 1 / -1;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .board-sum-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .board-sum-title {
+      font-size: 0.92rem;
+      font-weight: 800;
+    }
+
+    .board-sum-score {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 1.15rem;
+      font-weight: 800;
+    }
+
+    .board-bar-track {
+      display: flex;
+      height: 8px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--surface-muted);
+    }
+
+    .board-bar-pos {
+      background: var(--accent);
+    }
+
+    .board-bar-neg {
+      background: var(--kr-badge);
+    }
+
+    .board-sum-counts {
+      display: flex;
+      justify-content: space-between;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.74rem;
+      color: var(--ink-sub);
+    }
+
+    .sector-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    .sector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sector-name {
+      font-size: 0.96rem;
+      font-weight: 800;
+    }
+
+    .sector-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.74rem;
+      color: var(--ink-sub);
+    }
+
+    .sector-articles {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 4px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .sector-card.expanded .sector-articles {
+      display: flex;
+    }
+
+    .sector-mini-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      text-decoration: none;
+      color: var(--ink);
+      font-size: 0.82rem;
+      line-height: 1.35;
+      padding: 4px 0;
+    }
+
+    @keyframes liveFlash {
+      0% { box-shadow: 0 0 0 2px var(--accent); transform: scale(1.01); }
+      100% { box-shadow: none; transform: scale(1); }
+    }
+
+    .sector-card.just-updated {
+      animation: liveFlash 1.6s ease-out;
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: pulseDot 1.4s infinite;
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.75); }
+    }
+
+    .delta-pill {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 0.68rem;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .delta-pill.up {
+      color: #fff;
+      background: var(--accent);
+    }
+
+    .delta-pill.down {
+      color: #fff;
+      background: var(--kr-badge);
+    }
+
+    .just-in-box {
+      grid-column: 1 / -1;
+      background: var(--surface);
+      border: 1px dashed var(--accent);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .just-in-title {
+      font-size: 0.76rem;
+      font-weight: 800;
+      color: var(--accent);
+    }
+
+    /* Empty / Loading */
+    .state-box {
+      grid-column: 1 / -1;
+      text-align: center;
+      padding: 42px 16px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+      color: var(--ink-sub);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="masthead">
+      <div class="brand">
+        <span class="live-dot" aria-hidden="true"></span>
+        <h1 class="brand-title">실시간 속보 와이어</h1>
+      </div>
+      <div class="header-actions">
+        <button id="refreshBtn" class="btn-icon" type="button" aria-label="새로고침">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+          <span>새로고침</span>
+        </button>
+      </div>
+    </header>
+
+    <section id="tickerStrip" class="ticker-strip" aria-label="실시간 지수"></section>
+
+    <div class="meta-bar">
+      <span id="statusText">실시간 피드 연결 중</span>
+      <span id="countText">0건</span>
+    </div>
+
+    <div class="tabs-row">
+      <div id="tabsScroll" class="tabs-scroll" role="tablist"></div>
+      <button id="toggleAddBtn" class="btn-add-kw" type="button">+ 키워드</button>
+    </div>
+
+    <section id="kwPanel" class="kw-panel" aria-label="키워드 관리">
+      <form id="kwForm" class="kw-form">
+        <input id="kwInput" class="kw-input" type="text" placeholder="예: 삼성전자, 금리, 반도체, 트럼프..." maxlength="40" autocomplete="off" />
+        <select id="kwLang" class="kw-lang-select" aria-label="언어 범위">
+          <option value="both">국내+해외</option>
+          <option value="ko">국내만</option>
+          <option value="en">해외만</option>
+        </select>
+        <button class="kw-submit" type="submit">추가</button>
+      </form>
+      <div id="kwManageList" class="kw-manage-list"></div>
+    </section>
+
+    <main id="feedGrid" class="feed-grid">
+      <div class="state-box">속보를 불러오고 있어요...</div>
+    </main>
+  </div>
+
+  <div id="chartBackdrop" class="chart-backdrop" role="dialog" aria-modal="true">
+    <div class="chart-sheet">
+      <div class="chart-head">
+        <div>
+          <h2 id="chartTitle" class="chart-title">지수 차트</h2>
+          <div class="chart-price-row">
+            <span id="chartBigPrice" class="chart-big-price">-</span>
+            <span id="chartDelta" class="ticker-delta flat">-</span>
+          </div>
+        </div>
+        <button id="chartClose" class="chart-close" type="button" aria-label="닫기">×</button>
+      </div>
+      <div id="chartRanges" class="chart-ranges">
+        <button class="range-btn active" type="button" data-tf="1m">1분</button>
+        <button class="range-btn" type="button" data-tf="5m">5분</button>
+        <button class="range-btn" type="button" data-tf="15m">15분</button>
+        <button class="range-btn" type="button" data-tf="1h">1시간</button>
+        <button class="range-btn" type="button" data-tf="1d">일봉</button>
+        <button class="range-btn" type="button" data-tf="1wk">주봉</button>
+      </div>
+      <div id="chartBox" class="chart-box"></div>
+      <div class="chart-hover-info">
+        <span id="chartMinMax">터치·드래그하면 시가/고가/저가/종가를 볼 수 있어요</span>
+        <span id="chartCursorVal"></span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const KW_PREFIX = "kw:";
+      const SEEDED_KEY = "kw_seeded_v1";
+      const STOCK_SEEDED_KEY = "stock_hot_100_v1";
+      const DEFAULT_KEYWORDS = [
+        { id: "ai", q: "AI", lang: "both" },
+        { id: "kospi", q: "코스피", lang: "ko" },
+        { id: "nvidia", q: "엔비디아", lang: "both" },
+        { id: "bitcoin", q: "비트코인", lang: "both" }
+      ];
+      const STOCK_HOT_100 = [
+        // 지수·거시·금리·환율 (15)
+        { q: "코스닥", lang: "ko" }, { q: "나스닥", lang: "both" }, { q: "S&P500", lang: "both" },
+        { q: "다우존스", lang: "both" }, { q: "FOMC", lang: "both" }, { q: "연준", lang: "both" },
+        { q: "기준금리", lang: "ko" }, { q: "미국채금리", lang: "ko" }, { q: "소비자물가", lang: "ko" },
+        { q: "CPI", lang: "both" }, { q: "고용지표", lang: "ko" }, { q: "환율", lang: "ko" },
+        { q: "달러", lang: "ko" }, { q: "엔화", lang: "ko" }, { q: "산타랠리", lang: "ko" },
+        // AI·반도체·클라우드 (20)
+        { q: "삼성전자", lang: "ko" }, { q: "SK하이닉스", lang: "ko" }, { q: "TSMC", lang: "both" },
+        { q: "브로드컴", lang: "both" }, { q: "AMD", lang: "both" }, { q: "마이크론", lang: "both" },
+        { q: "HBM", lang: "both" }, { q: "AI반도체", lang: "ko" }, { q: "오픈AI", lang: "both" },
+        { q: "앤트로픽", lang: "both" }, { q: "데이터센터", lang: "ko" }, { q: "전력반도체", lang: "ko" },
+        { q: "온디바이스AI", lang: "ko" }, { q: "파운드리", lang: "ko" }, { q: "ASML", lang: "both" },
+        { q: "팔란티어", lang: "both" }, { q: "오라클", lang: "both" }, { q: "어도비", lang: "both" },
+        { q: "스노우플레이크", lang: "both" }, { q: "AI에이전트", lang: "ko" },
+        // 미국 빅테크·모빌리티·우주 (15)
+        { q: "애플", lang: "both" }, { q: "마이크로소프트", lang: "both" }, { q: "구글", lang: "both" },
+        { q: "아마존", lang: "both" }, { q: "메타", lang: "both" }, { q: "테슬라", lang: "both" },
+        { q: "넷플릭스", lang: "both" }, { q: "스페이스X", lang: "both" }, { q: "로켓랩", lang: "both" },
+        { q: "아이온큐", lang: "both" }, { q: "리게티컴퓨팅", lang: "both" }, { q: "양자컴퓨터", lang: "ko" },
+        { q: "양자암호", lang: "ko" }, { q: "자율주행", lang: "ko" }, { q: "휴머노이드", lang: "ko" },
+        // 국내 2차전지·자동차·전력·원전 (15)
+        { q: "LG에너지솔루션", lang: "ko" }, { q: "에코프로", lang: "ko" }, { q: "에코프로비엠", lang: "ko" },
+        { q: "포스코홀딩스", lang: "ko" }, { q: "현대차", lang: "ko" }, { q: "기아", lang: "ko" },
+        { q: "HD현대일렉트릭", lang: "ko" }, { q: "효성중공업", lang: "ko" }, { q: "LS일렉트릭", lang: "ko" },
+        { q: "두산에너빌리티", lang: "ko" }, { q: "원전", lang: "ko" }, { q: "SMR", lang: "both" },
+        { q: "전력설비", lang: "ko" }, { q: "ESS", lang: "both" }, { q: "전고체배터리", lang: "ko" },
+        // 로봇·방산·조선·우주항공 (15)
+        { q: "레인보우로보틱스", lang: "ko" }, { q: "두산로보틱스", lang: "ko" }, { q: "한화에어로스페이스", lang: "ko" },
+        { q: "현대로템", lang: "ko" }, { q: "LIG넥스원", lang: "ko" }, { q: "한국항공우주", lang: "ko" },
+        { q: "HD한국조선해양", lang: "ko" }, { q: "한화오션", lang: "ko" }, { q: "삼성중공업", lang: "ko" },
+        { q: "방산", lang: "ko" }, { q: "조선", lang: "ko" }, { q: "K방산", lang: "ko" },
+        { q: "드론", lang: "ko" }, { q: "UAM", lang: "both" }, { q: "위성통신", lang: "ko" },
+        // 바이오·금융·가상자산·원자재 (20)
+        { q: "삼성바이오로직스", lang: "ko" }, { q: "셀트리온", lang: "ko" }, { q: "알테오젠", lang: "ko" },
+        { q: "유한양행", lang: "ko" }, { q: "비만치료제", lang: "ko" }, { q: "일라이릴리", lang: "both" },
+        { q: "노보노디스크", lang: "both" }, { q: "이더리움", lang: "both" }, { q: "솔라나", lang: "both" },
+        { q: "리플", lang: "both" }, { q: "스테이블코인", lang: "ko" }, { q: "금값", lang: "ko" },
+        { q: "국제유가", lang: "ko" }, { q: "구리", lang: "ko" }, { q: "은값", lang: "ko" },
+        { q: "배당주", lang: "ko" }, { q: "밸류업", lang: "ko" }, { q: "ETF", lang: "both" },
+        { q: "공매도", lang: "ko" }, { q: "IPO", lang: "both" }
+      ];
+
+      function seedDefaultKeywordsOnce() {
+        if (!localStorage.getItem(SEEDED_KEY)) {
+          let hasAny = false;
+          for (let i = 0; i < localStorage.length; i++) {
+            if (localStorage.key(i).startsWith(KW_PREFIX)) {
+              hasAny = true;
+              break;
+            }
+          }
+          if (!hasAny) {
+            DEFAULT_KEYWORDS.forEach((kw) => {
+              localStorage.setItem(KW_PREFIX + kw.id, JSON.stringify({
+                id: kw.id,
+                q: kw.q,
+                lang: kw.lang,
+                created: Date.now()
+              }));
+            });
+          }
+          localStorage.setItem(SEEDED_KEY, "1");
+        }
+
+        if (!localStorage.getItem(STOCK_SEEDED_KEY)) {
+          const existing = new Set();
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(KW_PREFIX)) {
+              try {
+                const obj = JSON.parse(localStorage.getItem(k));
+                if (obj && obj.q) existing.add(obj.q.toLowerCase());
+              } catch (_) {}
+            }
+          }
+          const baseTime = Date.now();
+          STOCK_HOT_100.forEach((item, idx) => {
+            if (!existing.has(item.q.toLowerCase())) {
+              const id = "st_" + idx + "_" + Math.random().toString(36).slice(2, 5);
+              localStorage.setItem(KW_PREFIX + id, JSON.stringify({
+                id,
+                q: item.q,
+                lang: item.lang,
+                created: baseTime + idx
+              }));
+            }
+          });
+          localStorage.setItem(STOCK_SEEDED_KEY, "1");
+        }
+      }
+
+      function loadKeywords() {
+        const list = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(KW_PREFIX)) {
+            try {
+              const obj = JSON.parse(localStorage.getItem(k));
+              if (obj && obj.q) list.push(obj);
+            } catch (_) {}
+          }
+        }
+        list.sort((a, b) => (a.created || 0) - (b.created || 0));
+        return list;
+      }
+
+      function addKeyword(q, lang) {
+        const clean = q.trim();
+        if (!clean) return null;
+        const existing = loadKeywords().find((item) => item.q.toLowerCase() === clean.toLowerCase());
+        if (existing) return existing;
+        const id = "k_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+        const obj = { id, q: clean, lang: lang || "both", created: Date.now() };
+        localStorage.setItem(KW_PREFIX + id, JSON.stringify(obj));
+        return obj;
+      }
+
+      function removeKeyword(id) {
+        localStorage.removeItem(KW_PREFIX + id);
+      }
+
+      seedDefaultKeywordsOnce();
+
+      let activeTab = sessionStorage.getItem("active_tab") || "all";
+      let initial = window.initialData || {};
+
+      const tabsScroll = document.getElementById("tabsScroll");
+      const feedGrid = document.getElementById("feedGrid");
+      const statusText = document.getElementById("statusText");
+      const countText = document.getElementById("countText");
+      const refreshBtn = document.getElementById("refreshBtn");
+      const tickerStrip = document.getElementById("tickerStrip");
+      const chartBackdrop = document.getElementById("chartBackdrop");
+      const chartTitle = document.getElementById("chartTitle");
+      const chartBigPrice = document.getElementById("chartBigPrice");
+      const chartDelta = document.getElementById("chartDelta");
+      const chartClose = document.getElementById("chartClose");
+      const chartRanges = document.getElementById("chartRanges");
+      const chartBox = document.getElementById("chartBox");
+      const chartMinMax = document.getElementById("chartMinMax");
+      const chartCursorVal = document.getElementById("chartCursorVal");
+      let currentChartSym = null;
+      let currentChartTf = "1m";
+      let chartTimer = null;
+      const toggleAddBtn = document.getElementById("toggleAddBtn");
+      const kwPanel = document.getElementById("kwPanel");
+      const kwForm = document.getElementById("kwForm");
+      const kwInput = document.getElementById("kwInput");
+      const kwLang = document.getElementById("kwLang");
+      const kwManageList = document.getElementById("kwManageList");
+
+      function formatTimeAgo(ts) {
+        if (!ts) return "방금";
+        const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+        if (diff < 60) return "방금 전";
+        if (diff < 3600) return Math.floor(diff / 60) + "분 전";
+        if (diff < 86400) return Math.floor(diff / 3600) + "시간 전";
+        return Math.floor(diff / 86400) + "일 전";
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderTabs() {
+        const keywords = loadKeywords();
+        if (activeTab.startsWith("kw:")) {
+          const kwId = activeTab.slice(3);
+          if (!keywords.some((k) => k.id === kwId)) {
+            activeTab = "all";
+          }
+        }
+
+        const fixedTabs = [
+          { key: "all", label: "전체 속보" },
+          { key: "board", label: "📊 섹터 현황판" },
+          { key: "kr", label: "🇰🇷 국내" },
+          { key: "global", label: "🌍 글로벌" }
+        ];
+
+        let html = "";
+        fixedTabs.forEach((t) => {
+          const isAct = activeTab === t.key ? "active" : "";
+          html += `<button class="tab-chip ${isAct}" type="button" data-tab="${t.key}">${t.label}</button>`;
+        });
+
+        keywords.forEach((kw) => {
+          const key = "kw:" + kw.id;
+          const isAct = activeTab === key ? "active" : "";
+          html += `
+            <button class="tab-chip ${isAct}" type="button" data-tab="${escapeHtml(key)}">
+              <span>#${escapeHtml(kw.q)}</span>
+              <span class="tab-del" data-del="${escapeHtml(kw.id)}" title="삭제">×</span>
+            </button>
+          `;
+        });
+
+        tabsScroll.innerHTML = html;
+
+        // Render manage list inside panel
+        if (keywords.length === 0) {
+          kwManageList.innerHTML = `<span style="font-size:0.8rem;color:var(--ink-sub);">등록된 키워드가 없어요. 위에서 추가해 보세요.</span>`;
+        } else {
+          kwManageList.innerHTML = keywords
+            .map((kw) => {
+              const langLabel = kw.lang === "ko" ? "국내" : kw.lang === "en" ? "해외" : "전체";
+              return `<span class="kw-manage-pill">#${escapeHtml(kw.q)} (${langLabel}) <button type="button" data-del="${escapeHtml(kw.id)}" aria-label="삭제">×</button></span>`;
+            })
+            .join("");
+        }
+      }
+
+      function renderIndices(indices) {
+        if (!indices || !indices.length) return;
+        tickerStrip.innerHTML = indices
+          .map((idx) => {
+            const isUp = idx.direction === "RISING" || idx.direction === "UPPER_LIMIT";
+            const isDown = idx.direction === "FALLING" || idx.direction === "LOWER_LIMIT";
+            const cls = isUp ? "up" : isDown ? "down" : "flat";
+            const arrow = isUp ? "▲" : isDown ? "▼" : "-";
+            const ratioNum = parseFloat(idx.ratio);
+            const sign = ratioNum > 0 ? "+" : "";
+            return `
+              <button class="ticker-card" type="button" data-sym="${escapeHtml(idx.symbol)}" data-label="${escapeHtml((idx.flag ? idx.flag + " " : "") + idx.label)}">
+                <div class="ticker-top">
+                  <span class="ticker-name">${escapeHtml((idx.flag ? idx.flag + " " : "") + idx.label)}</span>
+                  <span class="ticker-delta ${cls}">${arrow} ${sign}${escapeHtml(idx.ratio)}%</span>
+                </div>
+                <span class="ticker-price">${escapeHtml(idx.price)}</span>
+              </button>
+            `;
+          })
+          .join("");
+      }
+
+      function drawCandleChart(data) {
+        const bars = data.candles || [];
+        if (bars.length < 2) {
+          chartBox.innerHTML = `<span style="color:var(--ink-sub);font-size:0.85rem;">캔들 데이터가 부족해요.</span>`;
+          return;
+        }
+        const W = 500;
+        const H = 205;
+        const padX = 10;
+        const padY = 14;
+        const lows = bars.map((b) => b.l);
+        const highs = bars.map((b) => b.h);
+        const minV = Math.min(...lows);
+        const maxV = Math.max(...highs);
+        const span = maxV - minV || 1;
+        const stepX = (W - padX * 2) / bars.length;
+        const bodyW = Math.max(2.2, Math.min(9, stepX * 0.64));
+
+        function yOf(v) {
+          return H - padY - ((v - minV) / span) * (H - padY * 2);
+        }
+
+        chartMinMax.textContent = `저 ${minV.toLocaleString()} · 고 ${maxV.toLocaleString()}`;
+        chartCursorVal.textContent = "";
+
+        let svgParts = "";
+        bars.forEach((b, i) => {
+          const cx = padX + stepX * i + stepX / 2;
+          const isUp = b.c >= b.o;
+          const color = isUp ? "#D92D20" : "#1D4ED8";
+          const yH = yOf(b.h);
+          const yL = yOf(b.l);
+          const yO = yOf(b.o);
+          const yC = yOf(b.c);
+          const top = Math.min(yO, yC);
+          const bh = Math.max(1.6, Math.abs(yC - yO));
+          svgParts += `<line x1="${cx.toFixed(1)}" y1="${yH.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yL.toFixed(1)}" stroke="${color}" stroke-width="1.2"/>`;
+          svgParts += `<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" fill="${color}" rx="0.6"/>`;
+        });
+
+        chartBox.innerHTML = `
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:100%;display:block;">
+            ${svgParts}
+            <line id="cCross" x1="0" y1="0" x2="0" y2="${H}" stroke="var(--ink-sub)" stroke-width="1" stroke-dasharray="3,3" opacity="0"/>
+          </svg>
+        `;
+
+        const svg = chartBox.querySelector("svg");
+        const cross = chartBox.querySelector("#cCross");
+
+        function updateCursor(clientX) {
+          const rect = svg.getBoundingClientRect();
+          const relX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+          const idx = Math.min(bars.length - 1, Math.floor(relX * bars.length));
+          const b = bars[idx];
+          const cx = padX + stepX * idx + stepX / 2;
+          cross.setAttribute("x1", cx);
+          cross.setAttribute("x2", cx);
+          cross.setAttribute("opacity", "0.85");
+          const dt = new Date(b.t * 1000);
+          const isIntraday = currentChartTf === "1m" || currentChartTf === "5m" || currentChartTf === "15m" || currentChartTf === "1h";
+          const timeStr = isIntraday
+            ? `${dt.getMonth() + 1}/${dt.getDate()} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`
+            : `${dt.getFullYear().toString().slice(2)}.${dt.getMonth() + 1}.${dt.getDate()}`;
+          chartCursorVal.textContent = `${timeStr} 시${b.o.toLocaleString()} 고${b.h.toLocaleString()} 저${b.l.toLocaleString()} 종${b.c.toLocaleString()}`;
+        }
+
+        svg.addEventListener("pointerdown", (e) => updateCursor(e.clientX));
+        svg.addEventListener("pointermove", (e) => {
+          if (e.buttons > 0 || e.pointerType === "mouse") updateCursor(e.clientX);
+        });
+      }
+
+      function stopChartTimer() {
+        if (chartTimer) {
+          clearInterval(chartTimer);
+          chartTimer = null;
+        }
+      }
+
+      async function loadChart(sym, tf, silent = false) {
+        currentChartSym = sym;
+        currentChartTf = tf;
+        chartRanges.querySelectorAll(".range-btn").forEach((b) => {
+          b.classList.toggle("active", b.getAttribute("data-tf") === tf);
+        });
+        if (!silent) {
+          chartBox.innerHTML = `<span style="color:var(--ink-sub);font-size:0.85rem;">캔들 차트 불러오는 중...</span>`;
+        }
+        try {
+          const res = await fetch(`api/chart?symbol=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tf)}`);
+          const data = await res.json();
+          if (data.ok) {
+            chartBigPrice.textContent = data.price;
+            const cls = data.is_up ? "up" : data.is_down ? "down" : "flat";
+            const arrow = data.is_up ? "▲" : data.is_down ? "▼" : "-";
+            chartDelta.className = "ticker-delta " + cls;
+            chartDelta.textContent = `${arrow} ${data.change} (${data.ratio}%)`;
+            drawCandleChart(data);
+          } else if (!silent) {
+            chartBox.innerHTML = `<span style="color:var(--ink-sub);font-size:0.85rem;">차트를 불러오지 못했어요.</span>`;
+          }
+        } catch (_) {
+          if (!silent) {
+            chartBox.innerHTML = `<span style="color:var(--ink-sub);font-size:0.85rem;">네트워크 오류</span>`;
+          }
+        }
+        stopChartTimer();
+        if (chartBackdrop.classList.contains("open") && (tf === "1m" || tf === "5m" || tf === "15m")) {
+          chartTimer = setInterval(() => {
+            if (chartBackdrop.classList.contains("open") && document.visibilityState === "visible") {
+              loadChart(currentChartSym, currentChartTf, true);
+            }
+          }, 10000);
+        }
+      }
+
+      tickerStrip.addEventListener("click", (e) => {
+        const card = e.target.closest("[data-sym]");
+        if (!card) return;
+        chartTitle.textContent = card.getAttribute("data-label");
+        chartBackdrop.classList.add("open");
+        loadChart(card.getAttribute("data-sym"), currentChartTf);
+      });
+
+      chartRanges.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-tf]");
+        if (!btn || !currentChartSym) return;
+        loadChart(currentChartSym, btn.getAttribute("data-tf"));
+      });
+
+      function closeChart() {
+        chartBackdrop.classList.remove("open");
+        stopChartTimer();
+      }
+
+      chartClose.addEventListener("click", closeChart);
+      chartBackdrop.addEventListener("click", (e) => {
+        if (e.target === chartBackdrop) closeChart();
+      });
+
+      function renderNews(items, label) {
+        countText.textContent = (items ? items.length : 0) + "건";
+        if (!items || items.length === 0) {
+          feedGrid.innerHTML = `<div class="state-box">표시할 속보가 없어요. 다른 키워드나 새로고침을 눌러 보세요.</div>`;
+          return;
+        }
+        feedGrid.innerHTML = items
+          .map((it) => {
+            const regCls = it.region === "kr" ? "kr" : "global";
+            const regTxt = it.region === "kr" ? "KR" : "GLOBAL";
+            const sc = typeof it.score === "number" ? it.score : 0;
+            const scCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "neu";
+            const scTxt = sc > 0 ? `+${sc} 호재` : sc < 0 ? `${sc} 악재` : "0 중립";
+            return `
+              <a class="news-card" href="${escapeHtml(it.link)}" target="_blank" rel="noopener noreferrer">
+                <div class="news-top">
+                  <div class="badge-group">
+                    <span class="region-tag ${regCls}">${regTxt}</span>
+                    <span class="score-pill ${scCls}">${scTxt}</span>
+                    <span class="source-name">${escapeHtml(it.source || "")}</span>
+                  </div>
+                  <span class="time-ago">${formatTimeAgo(it.ts)}</span>
+                </div>
+                <h2 class="news-title">${escapeHtml(it.title)}</h2>
+              </a>
+            `;
+          })
+          .join("");
+      }
+
+      let prevSectorScores = {};
+      let prevKnownLinks = new Set();
+      let boardInitialized = false;
+
+      function renderBoard(board) {
+        if (!board || !board.sectors) {
+          feedGrid.innerHTML = `<div class="state-box">섹터 현황판 데이터가 없어요.</div>`;
+          return;
+        }
+        const s = board.summary;
+        countText.textContent = `${s.total}건 실시간`;
+        const pn = Math.max(1, s.pos + s.neg);
+        const posPct = ((s.pos / pn) * 100).toFixed(1);
+        const negPct = ((s.neg / pn) * 100).toFixed(1);
+        const netCls = s.net_score > 0 ? "up" : s.net_score < 0 ? "down" : "flat";
+        const netTxt = s.net_score > 0 ? `+${s.net_score}` : `${s.net_score}`;
+
+        const newlyArrived = [];
+        const currentLinks = new Set();
+        board.sectors.forEach((sec) => {
+          (sec.articles || []).forEach((a) => {
+            currentLinks.add(a.link);
+            if (boardInitialized && !prevKnownLinks.has(a.link) && a.score !== 0) {
+              newlyArrived.push({ ...a, sector: sec.sector });
+            }
+          });
+        });
+
+        let html = `
+          <div class="board-summary">
+            <div class="board-sum-top">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span class="board-sum-title">실시간 속보 심리 지수</span>
+                <span class="live-badge"><span class="live-dot"></span>LIVE · 15초 자동 반영</span>
+              </div>
+              <span class="board-sum-score ticker-delta ${netCls}">${netTxt}점</span>
+            </div>
+            <div class="board-bar-track">
+              <div class="board-bar-pos" style="width:${posPct}%"></div>
+              <div class="board-bar-neg" style="width:${negPct}%"></div>
+            </div>
+            <div class="board-sum-counts">
+              <span style="color:var(--accent)">호재 ${s.pos}건</span>
+              <span>중립 ${s.neu}건 (최근 ${s.total}건)</span>
+              <span style="color:var(--kr-badge)">악재 ${s.neg}건</span>
+            </div>
+          </div>
+        `;
+
+        if (newlyArrived.length > 0) {
+          const itemsHtml = newlyArrived.slice(0, 4).map((a) => {
+            const aCls = a.score > 0 ? "pos" : "neg";
+            const aTxt = a.score > 0 ? `+${a.score}` : `${a.score}`;
+            return `
+              <a class="sector-mini-item" href="${escapeHtml(a.link)}" target="_blank" rel="noopener noreferrer">
+                <span>[${escapeHtml(a.sector)}] ${escapeHtml(a.title)}</span>
+                <span class="score-pill ${aCls}">${aTxt}</span>
+              </a>
+            `;
+          }).join("");
+          html += `
+            <div class="just-in-box">
+              <div class="just-in-title">⚡ 방금 새로 반영된 속보 (${newlyArrived.length}건)</div>
+              ${itemsHtml}
+            </div>
+          `;
+        }
+
+        html += board.sectors
+          .map((sec) => {
+            const scCls = sec.score > 0 ? "pos" : sec.score < 0 ? "neg" : "neu";
+            const scTxt = sec.score > 0 ? `+${sec.score}점` : `${sec.score}점`;
+            const prevSc = prevSectorScores[sec.sector];
+            const delta = (boardInitialized && typeof prevSc === "number") ? (sec.score - prevSc) : 0;
+            const deltaHtml = delta !== 0
+              ? `<span class="delta-pill ${delta > 0 ? "up" : "down"}">방금 ${delta > 0 ? "+" + delta : delta}</span>`
+              : "";
+            const flashCls = delta !== 0 ? " just-updated" : "";
+
+            const minis = (sec.articles || [])
+              .map((a) => {
+                const aCls = a.score > 0 ? "pos" : a.score < 0 ? "neg" : "neu";
+                const aTxt = a.score > 0 ? `+${a.score}` : `${a.score}`;
+                return `
+                  <a class="sector-mini-item" href="${escapeHtml(a.link)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">
+                    <span>${escapeHtml(a.title)}</span>
+                    <span class="score-pill ${aCls}">${aTxt}</span>
+                  </a>
+                `;
+              })
+              .join("");
+
+            return `
+              <div class="sector-card${flashCls}" onclick="this.classList.toggle('expanded')">
+                <div class="sector-head">
+                  <span class="sector-name">${escapeHtml(sec.sector)}</span>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    ${deltaHtml}
+                    <span class="score-pill ${scCls}">${scTxt}</span>
+                  </div>
+                </div>
+                <div class="sector-meta">
+                  <span>기사 ${sec.total}건 (눌러서 주요 기사 보기)</span>
+                  <span>+${sec.pos} / -${sec.neg}</span>
+                </div>
+                <div class="sector-articles">${minis}</div>
+              </div>
+            `;
+          })
+          .join("");
+
+        prevSectorScores = {};
+        board.sectors.forEach((sec) => { prevSectorScores[sec.sector] = sec.score; });
+        prevKnownLinks = currentLinks;
+        boardInitialized = true;
+
+        feedGrid.innerHTML = html;
+      }
+
+      async function fetchActiveTab(force = false) {
+        refreshBtn.classList.add("spinning");
+        statusText.textContent = force ? "실시간 새로고침 중..." : "최신 속보 확인 중...";
+
+        if (activeTab === "board") {
+          let url = "api/sentiment" + (force ? "?force=1" : "");
+          try {
+            const res = await fetch(url);
+            const data = await res.json();
+            if (data.ok) {
+              renderBoard(data.board);
+              if (data.indices) renderIndices(data.indices);
+              const now = new Date();
+              const hh = String(now.getHours()).padStart(2, "0");
+              const mm = String(now.getMinutes()).padStart(2, "0");
+              statusText.textContent = `업데이트 ${hh}:${mm}`;
+            } else {
+              statusText.textContent = "불러오기 실패";
+            }
+          } catch (_) {
+            statusText.textContent = "네트워크 오류";
+          } finally {
+            refreshBtn.classList.remove("spinning");
+          }
+          return;
+        }
+
+        let url = "api/news?";
+        if (activeTab === "kr") {
+          url += "tab=kr";
+        } else if (activeTab === "global") {
+          url += "tab=global";
+        } else if (activeTab.startsWith("kw:")) {
+          const kwId = activeTab.slice(3);
+          const kw = loadKeywords().find((k) => k.id === kwId);
+          if (kw) {
+            url += "tab=kw&q=" + encodeURIComponent(kw.q) + "&lang=" + encodeURIComponent(kw.lang || "both");
+          } else {
+            url += "tab=all";
+          }
+        } else {
+          url += "tab=all";
+        }
+        if (force) url += "&force=1";
+
+        try {
+          const res = await fetch(url);
+          const data = await res.json();
+          if (data.ok) {
+            renderNews(data.items);
+            if (data.indices) renderIndices(data.indices);
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, "0");
+            const mm = String(now.getMinutes()).padStart(2, "0");
+            statusText.textContent = `업데이트 ${hh}:${mm}`;
+          } else {
+            statusText.textContent = "불러오기 실패";
+          }
+        } catch (err) {
+          statusText.textContent = "네트워크 오류";
+        } finally {
+          refreshBtn.classList.remove("spinning");
+        }
+      }
+
+      function selectTab(tabKey) {
+        activeTab = tabKey;
+        sessionStorage.setItem("active_tab", tabKey);
+        renderTabs();
+        if (tabKey === "board") {
+          feedGrid.innerHTML = `<div class="state-box">200개 속보를 섹터별로 점수 매기는 중...</div>`;
+          fetchActiveTab(false);
+        } else if (tabKey === "all" && initial.all && initial.all.length) {
+          renderNews(initial.all);
+          fetchActiveTab(false);
+        } else if (tabKey === "kr" && initial.kr && initial.kr.length) {
+          renderNews(initial.kr);
+          fetchActiveTab(false);
+        } else if (tabKey === "global" && initial.global_news && initial.global_news.length) {
+          renderNews(initial.global_news);
+          fetchActiveTab(false);
+        } else {
+          feedGrid.innerHTML = `<div class="state-box">실시간 속보를 불러오고 있어요...</div>`;
+          fetchActiveTab(false);
+        }
+      }
+
+      tabsScroll.addEventListener("click", (e) => {
+        const delId = e.target.getAttribute("data-del");
+        if (delId) {
+          e.stopPropagation();
+          removeKeyword(delId);
+          if (activeTab === "kw:" + delId) activeTab = "all";
+          renderTabs();
+          selectTab(activeTab);
+          return;
+        }
+        const btn = e.target.closest("[data-tab]");
+        if (btn) {
+          selectTab(btn.getAttribute("data-tab"));
+        }
+      });
+
+      kwManageList.addEventListener("click", (e) => {
+        const delId = e.target.getAttribute("data-del");
+        if (delId) {
+          removeKeyword(delId);
+          if (activeTab === "kw:" + delId) activeTab = "all";
+          renderTabs();
+          selectTab(activeTab);
+        }
+      });
+
+      toggleAddBtn.addEventListener("click", () => {
+        const isOpen = kwPanel.classList.toggle("open");
+        if (isOpen) kwInput.focus();
+      });
+
+      kwForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = kwInput.value.trim();
+        if (!val) return;
+        const added = addKeyword(val, kwLang.value);
+        kwInput.value = "";
+        renderTabs();
+        if (added) {
+          selectTab("kw:" + added.id);
+        }
+      });
+
+      refreshBtn.addEventListener("click", () => {
+        fetchActiveTab(true);
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          fetchActiveTab(false);
+        }
+      });
+
+      renderTabs();
+      if (initial.indices) renderIndices(initial.indices);
+      selectTab(activeTab);
+
+      // Live 15-second auto-refresh for breaking news & sector scoreboard
+      setInterval(() => {
+        if (document.visibilityState === "visible") {
+          fetchActiveTab(false);
+        }
+      }, 15000);
+    })();
+  </script>
+</body>
+</html>
