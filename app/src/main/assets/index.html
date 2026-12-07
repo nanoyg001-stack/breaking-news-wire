@@ -409,13 +409,61 @@
     }
 
     .teach-row {
-      display: flex;
+      display: none;
       align-items: center;
       justify-content: flex-end;
       gap: 5px;
       margin-top: 4px;
       padding-top: 6px;
       border-top: 1px dashed var(--border);
+    }
+
+    .news-card.teach-open .teach-row {
+      display: flex;
+    }
+
+    .teach-toggle {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink-sub);
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .radar-top3 {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+    }
+
+    .radar-pill-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .radar-pill-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      font-weight: 800;
+      color: var(--ink);
+    }
+
+    .spark-svg {
+      width: 100%;
+      height: 22px;
+      display: block;
+      margin-top: 2px;
     }
 
     .teach-lbl {
@@ -1318,7 +1366,7 @@
 
       seedDefaultKeywordsOnce();
 
-      let activeTab = sessionStorage.getItem("active_tab") || "all";
+      let activeTab = sessionStorage.getItem("active_tab") || "board";
       let initial = window.initialData || {};
 
       const tabsScroll = document.getElementById("tabsScroll");
@@ -1707,7 +1755,10 @@
                     ${reasonHtml}
                     <span class="source-name">${escapeHtml(it.source || "")}</span>
                   </div>
-                  <span class="time-ago">${formatTimeAgo(it.ts)}</span>
+                  <div style="display:flex;align-items:center;gap:5px;">
+                    <button class="teach-toggle" type="button" data-toggle-teach="1">🧠</button>
+                    <span class="time-ago">${formatTimeAgo(it.ts)}</span>
+                  </div>
                 </div>
                 <h2 class="news-title">${escapeHtml(it.title)}</h2>
                 ${stocksHtml}
@@ -1823,6 +1874,33 @@
           }
         }
 
+        const sortedBySurge = [...board.sectors].sort((a, b) => {
+          const sa = Math.abs(a.momentum || 0) * 2 + Math.abs(a.recent_score || 0);
+          const sb = Math.abs(b.momentum || 0) * 2 + Math.abs(b.recent_score || 0);
+          return sb - sa;
+        });
+        const top3 = sortedBySurge.slice(0, 3);
+        if (top3.length > 0) {
+          html += `<div class="radar-top3">`;
+          top3.forEach((sec, idx) => {
+            const rSc = sec.recent_score || 0;
+            const rCls = rSc > 0 ? "pos" : rSc < 0 ? "neg" : "neu";
+            const rTxt = rSc > 0 ? `2h +${rSc}` : `2h ${rSc}`;
+            const st = (sec.stocks || []).slice(0, 2).join(" · ");
+            html += `
+              <div class="radar-pill-card">
+                <div class="radar-pill-head">
+                  <span>🔥 ${idx + 1}. ${escapeHtml(sec.sector)}</span>
+                  <span class="score-pill ${rCls}">${rTxt}</span>
+                </div>
+                <div style="font-size:0.71rem;color:var(--ink-sub);">최근 ${sec.recent_count || 0}건 · 누적 ${sec.score > 0 ? "+" + sec.score : sec.score}점</div>
+                ${st ? `<div style="font-size:0.69rem;color:var(--ink);font-weight:700;">${escapeHtml(st)}</div>` : ""}
+              </div>
+            `;
+          });
+          html += `</div>`;
+        }
+
         html += board.sectors
           .map((sec) => {
             const scCls = sec.score > 0 ? "pos" : sec.score < 0 ? "neg" : "neu";
@@ -1834,9 +1912,24 @@
               : "";
             const flashCls = delta !== 0 ? " just-updated" : "";
 
+            let sparkHtml = "";
+            const spPts = Array.isArray(sec.spark) ? sec.spark : [];
+            if (spPts.length >= 2) {
+              const mn = Math.min(...spPts);
+              const mx = Math.max(...spPts);
+              const span = mx - mn || 1;
+              const ptsAttr = spPts.map((v, i) => {
+                const x = (i / (spPts.length - 1)) * 100;
+                const y = 20 - ((v - mn) / span) * 16;
+                return `${x.toFixed(1)},${y.toFixed(1)}`;
+              }).join(" ");
+              const lineCol = sec.score >= 0 ? "#D92D20" : "#1D4ED8";
+              sparkHtml = `<svg class="spark-svg" viewBox="0 0 100 22" preserveAspectRatio="none"><polyline fill="none" stroke="${lineCol}" stroke-width="1.8" points="${ptsAttr}"/></svg>`;
+            }
+
             const minis = (sec.articles || [])
               .map((a) => {
-                const aCls = a.score > 0 ? "pos" : a.score < 0 ? "neg" : "neu";
+                const aCls = a.score > 0 ? "pos" : "neg";
                 const aTxt = a.score > 0 ? `+${a.score}` : `${a.score}`;
                 return `
                   <a class="sector-mini-item" href="${escapeHtml(a.link)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">
@@ -1861,9 +1954,10 @@
                   </div>
                 </div>
                 <div class="sector-meta">
-                  <span>기사 ${sec.total}건 (눌러서 주요 기사 보기)</span>
+                  <span>2h ${sec.recent_score > 0 ? "+" + sec.recent_score : sec.recent_score || 0}점 · 기사 ${sec.total}건</span>
                   <span>+${sec.pos} / -${sec.neg}</span>
                 </div>
+                ${sparkHtml}
                 ${secStocks}
                 <div class="sector-articles">${minis}</div>
               </div>
@@ -2043,6 +2137,14 @@
       }
 
       feedGrid.addEventListener("click", async (e) => {
+        const tog = e.target.closest("[data-toggle-teach]");
+        if (tog) {
+          e.preventDefault();
+          e.stopPropagation();
+          const card = tog.closest(".news-card");
+          if (card) card.classList.toggle("teach-open");
+          return;
+        }
         const btn = e.target.closest("[data-teach]");
         if (!btn) return;
         e.preventDefault();
