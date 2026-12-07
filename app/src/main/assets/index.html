@@ -1448,6 +1448,7 @@
         const fixedTabs = [
           { key: "all", label: "전체 속보" },
           { key: "board", label: "📊 섹터 현황판" },
+          { key: "bot", label: "🤖 봇" },
           { key: "kr", label: "🇰🇷 국내" },
           { key: "global", label: "🌍 글로벌" }
         ];
@@ -2048,9 +2049,85 @@
         });
       }
 
+      function renderBot(data) {
+        if (!data || !data.ok) {
+          feedGrid.innerHTML = `<div class="state-box">봇 데이터를 불러오지 못했어요.</div>`;
+          return;
+        }
+        const logs = data.logs || [];
+        countText.textContent = `Lv.${data.level} · 로그 ${logs.length}건`;
+        const notifyCls = data.notify_enabled ? "pos" : "neu";
+        const notifyTxt = data.notify_enabled ? "🔔 푸시 알림 ON" : "🔕 푸시 알림 OFF";
+        let html = `
+          <div class="board-summary">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div>
+                <div style="font-size:1rem;font-weight:900;">🤖 로컬 자율 채점 봇 <span style="color:var(--accent);">Lv.${data.level}</span></div>
+                <div style="font-size:0.74rem;color:var(--ink-sub);margin-top:2px;">학습 패턴 ${data.learned_count}개 · 자가보정 ${data.evolve_count}회 · XP ${data.xp}</div>
+              </div>
+              <button type="button" id="botNotifyBtn" class="score-pill ${notifyCls}" style="border:none;cursor:pointer;padding:6px 10px;">${notifyTxt}</button>
+            </div>
+            <div style="margin-top:10px;height:6px;background:var(--surface-muted);border-radius:999px;overflow:hidden;">
+              <div style="width:${data.level_pct}%;height:100%;background:var(--accent);"></div>
+            </div>
+            <div style="font-size:0.7rem;color:var(--ink-sub);margin-top:6px;">3초마다 고신뢰 강한 재료(±4↑)·섹터 급변(±5↑)을 감시하고, 시장 지수(±1.2%↑)와 괴리가 나면 스스로 가중치를 보정해요.</div>
+          </div>
+        `;
+        if (logs.length === 0) {
+          html += `<div class="state-box">봇이 실시간으로 시장을 감시 중이에요. 강한 재료나 섹터 급변, 자가보정이 발생하면 여기에 기록돼요.</div>`;
+        } else {
+          html += logs.map((l) => {
+            const badge = l.kind === "evolve" ? "🧬 자가진화" : l.kind === "surge" ? "⚡ 섹터급변" : l.kind === "alert" ? "🚨 강재료" : "🔎 감시";
+            const bCls = l.kind === "evolve" ? "pos" : l.kind === "surge" ? "neg" : "neu";
+            return `
+              <div class="news-card" style="cursor:default;">
+                <div class="news-top">
+                  <div class="badge-group">
+                    <span class="score-pill ${bCls}">${badge}</span>
+                    <span class="reason-tag">${escapeHtml(l.sector)}</span>
+                  </div>
+                  <span class="time-ago">${formatTimeAgo(l.ts)}</span>
+                </div>
+                <div class="news-title" style="font-size:0.86rem;">${escapeHtml(l.title)}</div>
+                <div style="font-size:0.74rem;color:var(--ink-sub);font-weight:700;">${escapeHtml(l.detail)}</div>
+              </div>
+            `;
+          }).join("");
+        }
+        feedGrid.innerHTML = html;
+        const nBtn = document.getElementById("botNotifyBtn");
+        if (nBtn) {
+          nBtn.addEventListener("click", async () => {
+            const next = data.notify_enabled ? "0" : "1";
+            try {
+              const r = await fetch("api/bot/notify?enabled=" + next);
+              const d = await r.json();
+              if (d.ok) fetchActiveTab(false);
+            } catch (_) {}
+          });
+        }
+      }
+
       async function fetchActiveTab(force = false) {
         refreshBtn.classList.add("spinning");
         statusText.textContent = force ? "실시간 새로고침 중..." : "최신 속보 확인 중...";
+
+        if (activeTab === "bot") {
+          try {
+            const res = await fetch("api/bot");
+            const data = await res.json();
+            if (data.ok) {
+              renderBot(data);
+              const now = new Date();
+              statusText.textContent = `봇 감시 ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+            }
+          } catch (_) {
+            statusText.textContent = "봇 조회 오류";
+          } finally {
+            refreshBtn.classList.remove("spinning");
+          }
+          return;
+        }
 
         if (activeTab === "board") {
           let url = "api/sentiment" + (force ? "?force=1" : "");
@@ -2116,7 +2193,7 @@
       function selectTab(tabKey) {
         activeTab = tabKey;
         sessionStorage.setItem("active_tab", tabKey);
-        scoreFilterRow.style.display = tabKey === "board" ? "none" : "flex";
+        scoreFilterRow.style.display = (tabKey === "board" || tabKey === "bot") ? "none" : "flex";
         renderTabs();
         if (tabKey === "board") {
           feedGrid.innerHTML = `<div class="state-box">200개 속보를 섹터별로 점수 매기는 중...</div>`;
