@@ -7,17 +7,31 @@ android {
     namespace = "com.pickle.breakingnews"
     compileSdk = 34
 
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("app-signing.p12")
+            storeType = "PKCS12"
+            storePassword = "pickle2026"
+            keyAlias = "pickleapp"
+            keyPassword = "pickle2026"
+        }
+    }
+
     defaultConfig {
-        applicationId = "com.pickle.breakingnews3"
+        applicationId = "com.pickle.breakingnews4"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
 
