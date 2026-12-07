@@ -299,8 +299,8 @@ class MainActivity : Activity() {
             titleScore = scoreTextRaw(lowTitle)
         }
 
-        // Branch 2: Description context (0.5x weight so body reinforces or clarifies title)
-        val descScore = if (lowDesc.isNotEmpty()) scoreTextRaw(lowDesc) * 0.5 else 0.0
+        // Branch 2: Description context (0.3x weight; only reinforce, never flip a clear title signal)
+        val descScore = if (lowDesc.isNotEmpty()) scoreTextRaw(lowDesc) * 0.3 else 0.0
         if (kotlin.math.abs(descScore) >= 0.5) reasons.add("본문반영")
         var total = titleScore + descScore
 
@@ -318,12 +318,16 @@ class MainActivity : Activity() {
             reasons.add(if (sector == "원자재·에너지") "유가수혜" else "유가부담")
         }
 
-        val dealTargets = listOf("합병", "인수", "계약", "수주", "상장", "협상", "제휴", "협력", "투자")
-        val collapseWords = listOf("무산", "결렬", "백지화", "철회", "불발", "파기", "좌초", "취소")
-        val isDealCollapse = dealTargets.any { combined.contains(it) } && collapseWords.any { combined.contains(it) }
+        val dealTargets = listOf("합병", "인수", "계약", "수주", "상장", "협상", "제휴", "협력", "투자", "merger", "acquisition", "buyout")
+        val collapseWords = listOf("무산", "결렬", "백지화", "철회", "불발", "파기", "좌초", "취소", "사실무근", "부인", "보류", "재검토", "원점", "삐걱", "난항", "제동", "포기", "안 하", "않기", "off", "scrap", "called off", "terminated", "denied")
+        val isDealCollapse = dealTargets.any { lowTitle.contains(it) } && collapseWords.any { lowTitle.contains(it) }
         if (isDealCollapse) {
-            total -= 2.5
+            // Strip any positive points that came from deal words in the title
+            total = kotlin.math.min(total, 0.0) - 3.0
             reasons.add("딜·합병 무산")
+        } else if (titleScore <= -1.5 && total > 0) {
+            // Never let description flip a clearly negative title into positive
+            total = titleScore
         }
 
         // Branch 4: News certainty multiplier (confirmed fundamentals vs rumors/forecasts)
@@ -369,7 +373,11 @@ class MainActivity : Activity() {
                             when (tag) {
                                 "title" -> title = xpp.nextText().trim()
                                 "link" -> link = xpp.nextText().trim()
-                                "description" -> desc = xpp.nextText().replace(Regex("<[^>]*>"), " ").trim()
+                                "description" -> {
+                                    val rawDesc = xpp.nextText()
+                                    val noList = rawDesc.replace(Regex("<ol[\\s\\S]*?</ol>", RegexOption.IGNORE_CASE), " ")
+                                    desc = noList.replace(Regex("<[^>]*>"), " ").trim()
+                                }
                                 "pubDate" -> pubDate = xpp.nextText().trim()
                                 "source" -> {
                                     val s = xpp.nextText().trim()
