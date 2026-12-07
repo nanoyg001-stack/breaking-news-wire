@@ -974,6 +974,67 @@
       font-weight: 800;
     }
 
+    .weather-cast-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: var(--surface-muted);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-size: 0.77rem;
+      font-weight: 700;
+    }
+
+    .weather-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.74rem;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.75);
+      border: 1px solid rgba(0, 0, 0, 0.06);
+    }
+
+    .sector-card.w-sunny_max {
+      background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+      border-color: #fcd34d;
+    }
+    .sector-card.w-sunny {
+      background: linear-gradient(135deg, #f0f9ff 0%, #fffbeb 100%);
+      border-color: #bae6fd;
+    }
+    .sector-card.w-partly {
+      background: linear-gradient(135deg, #f8fafc 0%, #f0f9ff 100%);
+      border-color: #cbd5e1;
+    }
+    .sector-card.w-cloudy {
+      background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+      border-color: #cbd5e1;
+    }
+    .sector-card.w-shower {
+      background: linear-gradient(135deg, #eff6ff 0%, #fef2f2 100%);
+      border-color: #bfdbfe;
+    }
+    .sector-card.w-rain {
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      border-color: #93c5fd;
+    }
+    .sector-card.w-storm {
+      background: linear-gradient(135deg, #eef2ff 0%, #fee2e2 100%);
+      border-color: #fca5a5;
+    }
+
+    .weather-desc-line {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--ink);
+      opacity: 0.88;
+    }
+
     .board-sum-score {
       font-family: "JetBrains Mono", monospace;
       font-size: 1.15rem;
@@ -1856,10 +1917,14 @@
           <div class="board-summary">
             <div class="board-sum-top">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span class="board-sum-title">실시간 속보 심리 지수</span>
-                <span class="live-badge"><span class="live-dot"></span>LIVE · 2초 자동 반영</span>
+                <span class="board-sum-title">${escapeHtml(s.weather_icon || "🌤️")} 오늘의 증시 기상청 · ${escapeHtml(s.weather_label || "관망")}</span>
+                <span class="live-badge"><span class="live-dot"></span>LIVE · 2초</span>
               </div>
               <span class="board-sum-score ticker-delta ${netCls}">${netTxt}점</span>
+            </div>
+            <div class="weather-cast-bar">
+              <span>${escapeHtml(s.weather_cast || "")}</span>
+              <span style="color:var(--ink-sub);font-size:0.71rem;">☀️${s.sunny_count || 0} · ☁️${s.cloudy_count || 0} · 🌧️${s.rain_count || 0}</span>
             </div>
             <div class="board-bar-track">
               <div class="board-bar-pos" style="width:${posPct}%"></div>
@@ -1999,18 +2064,29 @@
               : "";
 
             const isExp = expandedSectors.has(sec.sector) ? " expanded" : "";
+            const wCode = sec.weather_code || "cloudy";
+            const wIcon = sec.weather_icon || "☁️";
+            const wLabel = sec.weather_label || "흐림";
+            const wDesc = sec.weather_desc || "";
+            const momVal = sec.momentum || 0;
+            const windTxt = momVal >= 3 ? `💨 상승기류 +${momVal}` : momVal <= -3 ? `🌀 하강기류 ${momVal}` : `2h ${sec.recent_score > 0 ? "+" + sec.recent_score : sec.recent_score || 0}점`;
             return `
-              <div class="sector-card${flashCls}${isExp}" data-sector-card="${escapeHtml(sec.sector)}">
+              <div class="sector-card w-${escapeHtml(wCode)}${flashCls}${isExp}" data-sector-card="${escapeHtml(sec.sector)}">
                 <div class="sector-head">
-                  <span class="sector-name">${escapeHtml(sec.sector)}</span>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span style="font-size:1.25rem;line-height:1;">${wIcon}</span>
+                    <span class="sector-name">${escapeHtml(sec.sector)}</span>
+                    <span class="weather-badge">${escapeHtml(wLabel)}</span>
+                  </div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     ${deltaHtml}
                     <span class="score-pill ${scCls}">${scTxt}</span>
                   </div>
                 </div>
+                <div class="weather-desc-line">${escapeHtml(wDesc)}</div>
                 <div class="sector-meta">
-                  <span>2h ${sec.recent_score > 0 ? "+" + sec.recent_score : sec.recent_score || 0}점 · 기사 ${sec.total}건</span>
-                  <span>+${sec.pos} / -${sec.neg}</span>
+                  <span>${windTxt} · 기사 ${sec.total}건</span>
+                  <span>호재 ${sec.pos} / 악재 ${sec.neg}</span>
                 </div>
                 ${sparkHtml}
                 ${secStocks}
