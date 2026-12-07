@@ -776,6 +776,81 @@ class MainActivity : Activity() {
         return companies to events
     }
 
+    private val tier1Sources = setOf("연합뉴스", "연합뉴스 경제", "연합뉴스 산업", "SBS 뉴스", "SBS 경제", "BBC World", "BBC Business", "BBC Tech", "CNBC", "CNBC Finance", "CNBC World", "CNBC Tech", "MarketWatch", "NYT Biz", "Guardian Biz")
+    private val tier2Sources = setOf("매일경제", "매경 경제", "매경 증권", "매경 기업", "동아 경제", "동아일보", "경향 경제", "한겨레 경제", "파이낸셜뉴스", "파이낸셜 증권", "전자신문", "전자신문 IT", "아시아경제", "Investing", "TechCrunch")
+    private val officialHints = listOf("공시", "금감원", "금융감독원", "한국거래소", "잠정실적", "확정실적", "공식 발표", "연준 발표", "fomc", "sec filing", "official", "중앙은행")
+    private val clickbaitHints = listOf("충격", "경악", "대박", "무조건", "지금 안 사면", "알고 보니", "난리", "폭로", "충격적")
+    private val rumorHints = listOf("?", "카더라", "찌라시", "루머", "소문", "가능성 제기", "할까", "될까", "갈까", "전망인가")
+    private val promoHints = listOf("[ad]", "[pr]", "[기고]", "[칼럼]", "협찬", "브랜드뉴스", "제공]")
+
+    private fun applyTrustWeight(item: JSONObject, dupCount: Int): JSONObject {
+        val src = item.optString("source", "")
+        val title = item.optString("title", "").lowercase(Locale.ROOT)
+        val desc = item.optString("desc", "").lowercase(Locale.ROOT)
+        val text = "$title $desc"
+
+        var trust = when {
+            tier1Sources.contains(src) -> 82
+            tier2Sources.contains(src) -> 74
+            else -> 52
+        }
+        val tags = mutableListOf<String>()
+
+        if (dupCount >= 3) {
+            trust += 18
+            tags.add("교차 ${dupCount}곳")
+        } else if (dupCount == 2) {
+            trust += 10
+            tags.add("교차 2곳")
+        }
+        if (officialHints.any { text.contains(it) }) {
+            trust += 15
+            tags.add("공식·공시")
+        }
+        if (promoHints.any { text.contains(it) }) {
+            trust -= 38
+            tags.add("홍보·기고")
+        }
+        if (clickbaitHints.any { title.contains(it) }) {
+            trust -= 28
+            tags.add("자극·낚시")
+        }
+        if (rumorHints.any { title.contains(it) }) {
+            trust -= 18
+            tags.add("추측·미확인")
+        }
+
+        trust = trust.coerceIn(10, 100)
+        val rawScore = item.optInt("score", 0)
+        val weightedScore = when {
+            rawScore == 0 -> 0
+            trust >= 80 -> rawScore
+            trust >= 55 -> {
+                val s = kotlin.math.round(rawScore * 0.8).toInt()
+                if (s == 0) (if (rawScore > 0) 1 else -1) else s
+            }
+            else -> {
+                val s = kotlin.math.round(rawScore * 0.35).toInt()
+                if (s == 0) (if (rawScore > 0) 1 else -1) else s
+            }
+        }
+        val trustTier = when {
+            trust >= 80 -> "high"
+            trust >= 55 -> "mid"
+            else -> "low"
+        }
+
+        item.put("trust_score", trust)
+        item.put("trust_tier", trustTier)
+        item.put("trust_note", tags.take(2).joinToString("·"))
+        if (weightedScore != rawScore) {
+            item.put("raw_score", rawScore)
+            item.put("score", weightedScore)
+            item.put("sentiment", if (weightedScore > 0) "pos" else if (weightedScore < 0) "neg" else "neu")
+        }
+        return item
+    }
+
     private fun dedupByEvent(list: List<JSONObject>, limit: Int): JSONArray {
         val kept = mutableListOf<Triple<JSONObject, Set<String>, Set<String>>>()
         val dupCounts = mutableListOf<Int>()
@@ -811,6 +886,7 @@ class MainActivity : Activity() {
             if (dupCounts[i] > 1) {
                 obj.put("dup_count", dupCounts[i])
             }
+            applyTrustWeight(obj, dupCounts[i])
             out.put(obj)
         }
         return out
