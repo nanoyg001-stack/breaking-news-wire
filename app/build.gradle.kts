@@ -21,8 +21,8 @@ android {
         applicationId = "com.pickle.breakingnews4"
         minSdk = 24
         targetSdk = 34
-        versionCode = 16
-        versionName = "2.5"
+        versionCode = 17
+        versionName = "2.6"
     }
 
     buildTypes {
