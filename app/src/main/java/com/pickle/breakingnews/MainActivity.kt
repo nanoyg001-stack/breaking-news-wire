@@ -546,6 +546,39 @@ class MainActivity : Activity() {
         return JSONArray().apply { picked.take(4).forEach { put(it) } }
     }
 
+    private fun detectMicroKeywords(title: String, desc: String): JSONArray {
+        val lowTitle = title.lowercase(Locale.ROOT)
+        val lowDesc = desc.lowercase(Locale.ROOT)
+        val found = LinkedHashSet<String>()
+        fun matchesKw(txt: String, kw: String): Boolean {
+            if (kw.length <= 3 && kw.all { it in 'a'..'z' }) {
+                return Regex("(^|[^a-z])$kw([^a-z]|$)").containsMatchIn(txt)
+            }
+            return txt.contains(kw)
+        }
+        for ((_, kws) in sectorRules) {
+            for (kw in kws) {
+                if (matchesKw(lowTitle, kw)) {
+                    found.add(kw)
+                    if (found.size >= 5) break
+                }
+            }
+            if (found.size >= 5) break
+        }
+        if (found.size < 3 && lowDesc.isNotEmpty()) {
+            for ((_, kws) in sectorRules) {
+                for (kw in kws) {
+                    if (matchesKw(lowDesc, kw)) {
+                        found.add(kw)
+                        if (found.size >= 5) break
+                    }
+                }
+                if (found.size >= 5) break
+            }
+        }
+        return JSONArray().apply { found.forEach { put(it) } }
+    }
+
     private fun classifyAndScore(title: String, desc: String = ""): Triple<String, Int, String> {
         val lowTitle = title.lowercase(Locale.ROOT)
         val lowDesc = desc.lowercase(Locale.ROOT)
@@ -929,6 +962,7 @@ class MainActivity : Activity() {
         item.put("trust_note", tags.take(2).joinToString("·"))
         item.put("age_min", ageMin)
         item.put("is_fresh", ageMin <= 30L)
+        item.put("matched_kws", detectMicroKeywords(item.optString("title", ""), item.optString("desc", "")))
         if (weightedScore != rawScore) {
             item.put("raw_score", rawScore)
             item.put("score", weightedScore)
@@ -1212,8 +1246,31 @@ class MainActivity : Activity() {
             .put("sunny_count", sunnySec.size)
             .put("cloudy_count", secList.size - sunnySec.size - rainSec.size)
             .put("rain_count", rainSec.size)
+        val hotMap = HashMap<String, Pair<Int, Int>>() // kw -> (count, scoreSum)
+        for (i in 0 until items.length()) {
+            val it = items.getJSONObject(i)
+            val sc = it.optInt("score", 0)
+            val mArr = it.optJSONArray("matched_kws")
+            if (mArr != null) {
+                for (j in 0 until mArr.length()) {
+                    val kw = mArr.optString(j, "")
+                    if (kw.isNotEmpty()) {
+                        val prev = hotMap[kw] ?: (0 to 0)
+                        hotMap[kw] = (prev.first + 1) to (prev.second + sc)
+                    }
+                }
+            }
+        }
+        val hotList = hotMap.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Pair<Int, Int>>> { it.value.first }.thenByDescending { kotlin.math.abs(it.value.second) })
+            .take(24)
+        val hotArr = JSONArray()
+        for (e in hotList) {
+            hotArr.put(JSONObject().put("kw", e.key).put("count", e.value.first).put("score", e.value.second))
+        }
         val board = JSONObject()
             .put("summary", summary)
+            .put("hot_keywords", hotArr)
             .put("sectors", sectorsArr)
             .put("all_articles", items)
         return JSONObject()
