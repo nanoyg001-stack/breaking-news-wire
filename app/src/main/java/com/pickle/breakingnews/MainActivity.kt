@@ -1,12 +1,18 @@
 package com.pickle.breakingnews
 
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -43,17 +49,26 @@ class MainActivity : Activity() {
     private val feedCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
     private val idxCache = ConcurrentHashMap<String, Pair<Long, JSONArray>>()
     private val learnedWeights = ConcurrentHashMap<String, Pair<Double, Int>>()
+    private val botSeenLinks = ConcurrentHashMap.newKeySet<String>()
+    private val botPrevSectorScores = ConcurrentHashMap<String, Int>()
+    private val botEvolvedLinks = ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var botNotifyEnabled = true
+    @Volatile private var botEvolveCount = 0
 
-    private class LearnDbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "wire_learn.db", null, 2) {
+    private class LearnDbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "wire_learn.db", null, 3) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE IF NOT EXISTS learned_weights (phrase TEXT PRIMARY KEY, weight REAL NOT NULL, hits INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS sector_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, sector TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_sec_snap_ts ON sector_snapshots(sector, ts)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS bot_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, sector TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL)")
         }
         override fun onUpgrade(db: SQLiteDatabase, oldV: Int, newV: Int) {
             if (oldV < 2) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS sector_snapshots (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, sector TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS idx_sec_snap_ts ON sector_snapshots(sector, ts)")
+            }
+            if (oldV < 3) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS bot_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, sector TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL)")
             }
         }
     }
@@ -215,6 +230,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         learnDb = LearnDbHelper(this)
         loadLearnedFromDb()
+        val prefs = getSharedPreferences("wire_bot_prefs", Context.MODE_PRIVATE)
+        botNotifyEnabled = prefs.getBoolean("notify_enabled", true)
+        botEvolveCount = prefs.getInt("evolve_count", 0)
+        ensureNotificationChannel()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+        }
         webView = WebView(this)
         setContentView(webView)
 
@@ -272,6 +294,11 @@ class MainActivity : Activity() {
                             jsonResp(handleLearnedDelete(phrase))
                         }
                         path == "/api/learned/reset" -> jsonResp(handleLearnedReset())
+                        path == "/api/bot" -> jsonResp(handleBotStatus())
+                        path == "/api/bot/notify" -> {
+                            val en = (u.getQueryParameter("enabled") ?: "1") == "1"
+                            jsonResp(handleBotNotifyToggle(en))
+                        }
                         else -> null
                     }
                 } catch (e: Exception) {
@@ -289,9 +316,10 @@ class MainActivity : Activity() {
         if (bgTask == null || bgTask?.isCancelled == true) {
             bgTask = bgScheduler.scheduleWithFixedDelay({
                 try {
-                    fetchKrTop(true)
-                    fetchGlobalTop(true)
-                    fetchMarketIndices(true)
+                    val kr = fetchKrTop(true)
+                    val gl = fetchGlobalTop(true)
+                    val idx = fetchMarketIndices(true)
+                    runBotCycle(kr, gl, idx)
                 } catch (_: Exception) {}
             }, 3, 3, TimeUnit.SECONDS)
         }
@@ -1132,5 +1160,180 @@ class MainActivity : Activity() {
             .put("price", meta.optDouble("regularMarketPrice", 0.0) * mult)
             .put("prev", meta.optDouble("chartPreviousClose", 0.0) * mult)
             .put("candles", candles)
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val ch = NotificationChannel("wire_bot", "속보 봇 실시간 알림", NotificationManager.IMPORTANCE_DEFAULT)
+            ch.description = "고신뢰 강한 재료 및 섹터 급변 알림"
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun sendBotAlert(title: String, body: String) {
+        if (!botNotifyEnabled) return
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, "wire_bot")
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notif = b.setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify((System.currentTimeMillis() % 100000).toInt(), notif)
+        } catch (_: Exception) {}
+    }
+
+    private fun addBotLog(kind: String, sector: String, title: String, detail: String) {
+        try {
+            val now = System.currentTimeMillis() / 1000L
+            val db = learnDb.writableDatabase
+            val cv = ContentValues().apply {
+                put("ts", now)
+                put("kind", kind)
+                put("sector", sector)
+                put("title", title.take(120))
+                put("detail", detail.take(160))
+            }
+            db.insert("bot_logs", null, cv)
+            db.delete("bot_logs", "id NOT IN (SELECT id FROM bot_logs ORDER BY id DESC LIMIT 80)", null)
+        } catch (_: Exception) {}
+    }
+
+    private fun runBotCycle(kr: JSONArray, gl: JSONArray, indices: JSONArray) {
+        val merged = mergeKrGlobal(kr, gl, 180)
+        val firstPass = botSeenLinks.isEmpty()
+        var kospiRatio = 0.0
+        var nasdaqRatio = 0.0
+        for (i in 0 until indices.length()) {
+            val ix = indices.getJSONObject(i)
+            when (ix.optString("symbol")) {
+                "^KS11" -> kospiRatio = ix.optDouble("ratio", 0.0)
+                "^IXIC" -> nasdaqRatio = ix.optDouble("ratio", 0.0)
+            }
+        }
+        val marketBias = if (kotlin.math.abs(nasdaqRatio) > kotlin.math.abs(kospiRatio)) nasdaqRatio else kospiRatio
+
+        val secScores = HashMap<String, Int>()
+        for (i in 0 until merged.length()) {
+            val it = merged.getJSONObject(i)
+            val link = it.optString("link", "")
+            val title = it.optString("title", "")
+            val sec = it.optString("sector", "기타")
+            val sc = it.optInt("score", 0)
+            val trust = it.optInt("trust_score", 70)
+            val dup = it.optInt("dup_count", 1)
+            secScores[sec] = (secScores[sec] ?: 0) + sc
+
+            val isNew = link.isNotEmpty() && botSeenLinks.add(link)
+            if (isNew && !firstPass) {
+                if (trust >= 80 && kotlin.math.abs(sc) >= 4) {
+                    val tag = if (sc > 0) "📈 +$sc 호재" else "📉 $sc 악재"
+                    addBotLog("alert", sec, title, "$tag · 신뢰 $trust")
+                    sendBotAlert("[$sec] $tag (신뢰 $trust)", title)
+                } else if (dup >= 3 && sc == 0) {
+                    addBotLog("watch", sec, title, "🔎 교차 ${dup}곳 보도 · 중립(0점) 상태")
+                }
+            }
+
+            // Self-evolution: when high-trust strong news contradicts actual major index move (>= 1.2%)
+            if (kotlin.math.abs(marketBias) >= 1.2 && trust >= 75 && kotlin.math.abs(sc) >= 3 && link.isNotEmpty()) {
+                val diverges = (sc > 0 && marketBias <= -1.2) || (sc < 0 && marketBias >= 1.2)
+                if (diverges && botEvolvedLinks.add(link)) {
+                    val delta = if (marketBias < 0) -0.35 else 0.35
+                    val phrases = extractPhrases(title).filter { it.first.contains(" ") }.take(3)
+                    if (phrases.isNotEmpty()) {
+                        val db = learnDb.writableDatabase
+                        val now = System.currentTimeMillis() / 1000L
+                        db.beginTransaction()
+                        try {
+                            for ((phrase, _) in phrases) {
+                                val prev = learnedWeights[phrase]
+                                val nw = ((prev?.first ?: 0.0) + delta).coerceIn(-3.5, 3.5)
+                                val nh = (prev?.second ?: 0) + 1
+                                learnedWeights[phrase] = nw to nh
+                                val cv = ContentValues().apply {
+                                    put("phrase", phrase)
+                                    put("weight", nw)
+                                    put("hits", nh)
+                                    put("updated_at", now)
+                                }
+                                db.insertWithOnConflict("learned_weights", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                            }
+                            db.setTransactionSuccessful()
+                        } finally {
+                            db.endTransaction()
+                        }
+                        botEvolveCount += 1
+                        getSharedPreferences("wire_bot_prefs", Context.MODE_PRIVATE)
+                            .edit().putInt("evolve_count", botEvolveCount).apply()
+                        val dirTxt = if (marketBias < 0) "시장 하락(${String.format(Locale.US, "%.2f", marketBias)}%)" else "시장 상승(+${String.format(Locale.US, "%.2f", marketBias)}%)"
+                        addBotLog("evolve", sec, title, "🧬 자가보정: $dirTxt 괴리 감지 → ${phrases.joinToString(", ") { it.first }} 보정")
+                    }
+                }
+            }
+        }
+
+        for ((sec, sc) in secScores) {
+            val prev = botPrevSectorScores[sec]
+            if (prev != null && kotlin.math.abs(sc - prev) >= 5) {
+                val diff = sc - prev
+                val diffTxt = if (diff > 0) "+$diff 급등" else "$diff 급락"
+                addBotLog("surge", sec, "[$sec] 섹터 모멘텀 $diffTxt", "이전 ${prev}점 → 현재 ${sc}점")
+                sendBotAlert("⚡ [$sec] 섹터 $diffTxt", "현재 섹터 점수 ${sc}점 (직전 대비 $diffTxt)")
+            }
+            botPrevSectorScores[sec] = sc
+        }
+    }
+
+    private fun handleBotStatus(): JSONObject {
+        val logs = JSONArray()
+        try {
+            val db = learnDb.readableDatabase
+            db.rawQuery("SELECT ts, kind, sector, title, detail FROM bot_logs ORDER BY id DESC LIMIT 40", null).use { c ->
+                while (c.moveToNext()) {
+                    logs.put(
+                        JSONObject()
+                            .put("ts", c.getLong(0))
+                            .put("kind", c.getString(1))
+                            .put("sector", c.getString(2))
+                            .put("title", c.getString(3))
+                            .put("detail", c.getString(4))
+                    )
+                }
+            }
+        } catch (_: Exception) {}
+        val learnedCnt = learnedWeights.size
+        val xp = learnedCnt * 15 + botEvolveCount * 25
+        val level = 1 + (xp / 100)
+        val levelPct = xp % 100
+        return JSONObject()
+            .put("ok", true)
+            .put("level", level)
+            .put("xp", xp)
+            .put("level_pct", levelPct)
+            .put("learned_count", learnedCnt)
+            .put("evolve_count", botEvolveCount)
+            .put("notify_enabled", botNotifyEnabled)
+            .put("logs", logs)
+    }
+
+    private fun handleBotNotifyToggle(enabled: Boolean): JSONObject {
+        botNotifyEnabled = enabled
+        getSharedPreferences("wire_bot_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("notify_enabled", enabled).apply()
+        return JSONObject().put("ok", true).put("notify_enabled", botNotifyEnabled)
     }
 }
