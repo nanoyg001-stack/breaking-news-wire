@@ -182,13 +182,13 @@ class MainActivity : Activity() {
         "보안·사이버" to listOf("해킹", "랜섬웨어", "사이버", "보안", "암호", "침해", "유출")
     )
 
-    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%", "surge", "soar", "record high", "rally", "beat", "approval")
-    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어", "gain", "rise", "rebound", "upgrade", "growth")
-    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추", "plunge", "crash", "collapse", "bankrupt", "halt", "attack")
-    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려", "drop", "fall", "slump", "fear", "tariff", "sanction", "loss")
+    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%", "합병", "인수", "빅딜", "자사주 소각", "어닝 서프라이즈", "독점 공급", "surge", "soar", "record high", "rally", "beat", "approval", "merger", "acquisition", "buyout")
+    private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어", "특허", "배당", "gain", "rise", "rebound", "upgrade", "growth")
+    private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추", "무산", "결렬", "백지화", "불발", "좌초", "파기", "철회", "포기", "유상증자", "상장폐지", "거래정지", "과징금", "리콜", "plunge", "crash", "collapse", "bankrupt", "halt", "attack", "scrap", "called off", "terminated")
+    private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려", "난항", "제동", "차질", "갈등", "축소", "둔화", "적신호", "먹구름", "불투명", "벌금", "배상", "drop", "fall", "slump", "fear", "tariff", "sanction", "loss", "delay", "stall", "lawsuit")
 
     private val flipPositive = listOf("우려 해소", "불확실성 해소", "악재 해소", "악재 선반영", "하락 멈", "급락 진정", "위기 넘", "적자 탈출", "적자 축소", "흑자 전환", "규제 완화", "관세 면제", "제재 해제")
-    private val flipNegative = listOf("상승 제한", "반등 제한", "급등 부담", "고점 부담", "차익 실현", "상승세 꺾", "강세 둔화", "호재 소멸", "성장 둔화", "기대 못 미쳐", "기대 하회", "어닝 쇼크")
+    private val flipNegative = listOf("상승 제한", "반등 제한", "급등 부담", "고점 부담", "차익 실현", "상승세 꺾", "강세 둔화", "호재 소멸", "성장 둔화", "기대 못 미쳐", "기대 하회", "어닝 쇼크", "합병 무산", "인수 무산", "계약 무산", "수주 무산", "상장 무산", "협상 결렬", "합병 철회", "인수 철회", "합병 백지화", "인수 백지화")
 
     private fun scoreTextRaw(text: String): Double {
         var working = text
@@ -318,10 +318,18 @@ class MainActivity : Activity() {
             reasons.add(if (sector == "원자재·에너지") "유가수혜" else "유가부담")
         }
 
+        val dealTargets = listOf("합병", "인수", "계약", "수주", "상장", "협상", "제휴", "협력", "투자")
+        val collapseWords = listOf("무산", "결렬", "백지화", "철회", "불발", "파기", "좌초", "취소")
+        val isDealCollapse = dealTargets.any { combined.contains(it) } && collapseWords.any { combined.contains(it) }
+        if (isDealCollapse) {
+            total -= 2.5
+            reasons.add("딜·합병 무산")
+        }
+
         // Branch 4: News certainty multiplier (confirmed fundamentals vs rumors/forecasts)
         val confirmedKws = listOf("영업이익", "매출", "어닝", "수주", "계약", "fda", "승인", "배당", "자사주", "흑자", "공식", "확정", "체결")
         val rumorKws = listOf("전망", "예상", "가능성", "관측", "추정", "검토", "우려", "루머")
-        if (confirmedKws.any { combined.contains(it) }) {
+        if (!isDealCollapse && confirmedKws.any { combined.contains(it) }) {
             total *= 1.35
             reasons.add("확정재료")
         } else if (rumorKws.any { lowTitle.contains(it) }) {
