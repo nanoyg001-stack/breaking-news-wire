@@ -182,7 +182,7 @@ class MainActivity : Activity() {
         "보안·사이버" to listOf("해킹", "랜섬웨어", "사이버", "보안", "암호", "침해", "유출")
     )
 
-    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%", "합병", "인수", "빅딜", "자사주 소각", "어닝 서프라이즈", "독점 공급", "surge", "soar", "record high", "rally", "beat", "approval", "merger", "acquisition", "buyout")
+    private val posStrong = listOf("급등", "폭등", "사상 최대", "역대 최대", "호황", "돌파", "대박", "수주", "흑자", "승인", "통과", "랠리", "완전", "249%", "합병 성사", "합병 확정", "인수 확정", "인수 완료", "빅딜", "자사주 소각", "어닝 서프라이즈", "독점 공급", "surge", "soar", "record high", "rally", "beat", "approval")
     private val posMed = listOf("상승", "반등", "호재", "성장", "확대", "강세", "기대", "개선", "상향", "회복", "순매수", "협력", "제휴", "진정", "성공", "지원", "최고", "오르", "올라", "뛴", "넘어", "특허", "배당", "gain", "rise", "rebound", "upgrade", "growth")
     private val negStrong = listOf("폭락", "급락", "중단", "전면 중단", "전면중단", "취소", "파산", "쇼크", "붕괴", "초토화", "사망", "피해", "공격", "타격", "격추", "무산", "결렬", "백지화", "불발", "좌초", "파기", "철회", "포기", "유상증자", "상장폐지", "거래정지", "과징금", "리콜", "plunge", "crash", "collapse", "bankrupt", "halt", "attack", "scrap", "called off", "terminated")
     private val negMed = listOf("하락", "약세", "악재", "우려", "위기", "해킹", "사이버 공격", "지연", "연기", "삭감", "적자", "감소", "부진", "경고", "관세", "제재", "수사", "조사", "반발", "순매도", "밀려", "후퇴", "위협", "불안", "냉각", "방해", "정지", "떨어", "내려", "난항", "제동", "차질", "갈등", "축소", "둔화", "적신호", "먹구름", "불투명", "벌금", "배상", "drop", "fall", "slump", "fear", "tariff", "sanction", "loss", "delay", "stall", "lawsuit")
@@ -319,7 +319,7 @@ class MainActivity : Activity() {
         }
 
         val dealTargets = listOf("합병", "인수", "계약", "수주", "상장", "협상", "제휴", "협력", "투자", "merger", "acquisition", "buyout")
-        val collapseWords = listOf("무산", "결렬", "백지화", "철회", "불발", "파기", "좌초", "취소", "사실무근", "부인", "보류", "재검토", "원점", "삐걱", "난항", "제동", "포기", "안 하", "않기", "off", "scrap", "called off", "terminated", "denied")
+        val collapseWords = listOf("무산", "결렬", "백지화", "철회", "불발", "파기", "좌초", "취소", "중단", "종료", "사실무근", "부인", "보류", "재검토", "원점", "삐걱", "난항", "제동", "포기", "침묵", "선 그", "선긋", "이견", "합의 안", "안 돼", "안돼", "안 하", "않기", "off", "scrap", "called off", "terminated", "denied", "halted", "ended", "paused")
         val isDealCollapse = dealTargets.any { lowTitle.contains(it) } && collapseWords.any { lowTitle.contains(it) }
         if (isDealCollapse) {
             // Strip any positive points that came from deal words in the title
@@ -444,29 +444,37 @@ class MainActivity : Activity() {
     }
 
     private fun fetchKrTop(force: Boolean): JSONArray {
-        val q = URLEncoder.encode("속보 OR 증시 OR 특징주 when:1d", "UTF-8")
+        val q = URLEncoder.encode("속보 OR 증시 OR 특징주 OR 급등 OR 급락 OR 공시 OR 합병 OR 수주 when:1d", "UTF-8")
         val feeds = listOf(
             Triple("https://www.yna.co.kr/rss/news.xml", "연합뉴스", "kr" to 50),
-            Triple("https://www.yna.co.kr/rss/economy.xml", "연합뉴스 경제", "kr" to 40),
-            Triple("https://www.hankyung.com/feed/all-news", "한국경제", "kr" to 40),
-            Triple("https://www.hankyung.com/feed/finance", "한경 증권", "kr" to 40),
-            Triple("https://news.google.com/rss/search?q=$q&hl=ko&gl=KR&ceid=KR:ko", "실시간 속보", "kr" to 40),
-            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko", "경제", "kr" to 30)
+            Triple("https://www.yna.co.kr/rss/economy.xml", "연합뉴스 경제", "kr" to 45),
+            Triple("https://www.yna.co.kr/rss/industry.xml", "연합뉴스 산업", "kr" to 35),
+            Triple("https://www.hankyung.com/feed/all-news", "한국경제", "kr" to 45),
+            Triple("https://www.hankyung.com/feed/finance", "한경 증권", "kr" to 45),
+            Triple("https://www.hankyung.com/feed/it", "한경 IT", "kr" to 30),
+            Triple("https://www.mk.co.kr/rss/30100041/", "매경 경제", "kr" to 40),
+            Triple("https://www.mk.co.kr/rss/50200011/", "매경 증권", "kr" to 40),
+            Triple("https://news.google.com/rss/search?q=$q&hl=ko&gl=KR&ceid=KR:ko", "실시간 속보", "kr" to 50),
+            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko", "경제", "kr" to 35),
+            Triple("https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=ko&gl=KR&ceid=KR:ko", "테크·AI", "kr" to 30)
         )
-        return fetchFeedsParallel("kr_top", feeds, 150, force)
+        return fetchFeedsParallel("kr_top", feeds, 220, force)
     }
 
     private fun fetchGlobalTop(force: Boolean): JSONArray {
-        val q = URLEncoder.encode("stocks OR market OR breaking OR AI when:1d", "UTF-8")
+        val q = URLEncoder.encode("stocks OR market OR breaking OR AI OR Fed OR earnings OR merger OR crypto when:1d", "UTF-8")
         val feeds = listOf(
-            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 40),
-            Triple("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "global" to 25),
-            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 25),
-            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "CNBC", "global" to 25),
-            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "CNBC Finance", "global" to 25),
-            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "CNBC World", "global" to 25)
+            Triple("https://news.google.com/rss/search?q=$q&hl=en-US&gl=US&ceid=US:en", "US 속보", "global" to 50),
+            Triple("https://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "global" to 30),
+            Triple("https://feeds.bbci.co.uk/news/business/rss.xml", "BBC Business", "global" to 30),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", "CNBC", "global" to 30),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "CNBC Finance", "global" to 30),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "CNBC World", "global" to 30),
+            Triple("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910", "CNBC Tech", "global" to 30),
+            Triple("https://finance.yahoo.com/news/rssindex", "Yahoo Finance", "global" to 35),
+            Triple("https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", "Global Biz", "global" to 30)
         )
-        return fetchFeedsParallel("global_top", feeds, 150, force)
+        return fetchFeedsParallel("global_top", feeds, 220, force)
     }
 
     private fun mergeKrGlobal(kr: JSONArray, gl: JSONArray, limit: Int): JSONArray {
@@ -584,7 +592,7 @@ class MainActivity : Activity() {
             else -> {
                 val fKr = pool.submit(Callable { fetchKrTop(force) })
                 val fGl = pool.submit(Callable { fetchGlobalTop(force) })
-                mergeKrGlobal(fKr.get(), fGl.get(), 200)
+                mergeKrGlobal(fKr.get(), fGl.get(), 320)
             }
         }
         return JSONObject()
@@ -599,7 +607,7 @@ class MainActivity : Activity() {
         val fKr = pool.submit(Callable { fetchKrTop(force) })
         val fGl = pool.submit(Callable { fetchGlobalTop(force) })
         val fIx = pool.submit(Callable { fetchMarketIndices(force) })
-        val items = mergeKrGlobal(fKr.get(), fGl.get(), 200)
+        val items = mergeKrGlobal(fKr.get(), fGl.get(), 320)
 
         var net = 0; var pos = 0; var neg = 0; var neu = 0
         val buckets = LinkedHashMap<String, MutableList<JSONObject>>()
