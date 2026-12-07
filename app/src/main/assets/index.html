@@ -1774,6 +1774,7 @@
             const tIcon = tTier === "high" ? "✅" : tTier === "low" ? "⚠️" : "🛡️";
             const tNote = it.trust_note ? `·${escapeHtml(it.trust_note)}` : "";
             const trustHtml = `<span class="trust-pill ${tTier}">${tIcon} 신뢰 ${tsVal}${tNote}</span>`;
+            const freshHtml = it.is_fresh ? `<span class="score-pill pos">⚡ 초속보</span>` : (it.age_min > 360 ? `<span class="reason-tag">⏳ 지난뉴스</span>` : "");
             const stArr = Array.isArray(it.stocks) ? it.stocks : [];
             const stLblCls = sc > 0 ? "pos" : sc < 0 ? "neg" : "";
             const stLblTxt = sc > 0 ? "📈 관련주" : sc < 0 ? "📉 관련주" : "📌 관련주";
@@ -1785,6 +1786,7 @@
                 <div class="news-top">
                   <div class="badge-group">
                     <span class="region-tag ${regCls}">${regTxt}</span>
+                    ${freshHtml}
                     <span class="score-pill ${scCls}">${scTxt}</span>
                     ${trustHtml}
                     ${reasonHtml}
