@@ -408,6 +408,84 @@
       color: var(--ink);
     }
 
+    .teach-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 5px;
+      margin-top: 4px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+    }
+
+    .teach-lbl {
+      font-size: 0.68rem;
+      color: var(--ink-sub);
+      margin-right: auto;
+    }
+
+    .teach-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink-sub);
+      font-family: inherit;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .teach-btn:active {
+      background: var(--border);
+    }
+
+    .learn-toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: var(--surface);
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 999px;
+      z-index: 999;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      white-space: nowrap;
+      max-width: 90vw;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .learn-toast.show {
+      opacity: 1;
+    }
+
+    .learn-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 280px;
+      overflow-y: auto;
+      margin-top: 8px;
+    }
+
+    .learn-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      font-size: 0.78rem;
+      gap: 8px;
+    }
+
     .kw-board-card {
       grid-column: 1 / -1;
       background: var(--surface);
@@ -1002,6 +1080,9 @@
         <h1 class="brand-title">실시간 속보 와이어</h1>
       </div>
       <div class="header-actions">
+        <button id="learnBtn" class="btn-icon" type="button" aria-label="학습 사전">
+          <span>🧠 학습</span>
+        </button>
         <button id="refreshBtn" class="btn-icon" type="button" aria-label="새로고침">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -1047,6 +1128,25 @@
     <main id="feedGrid" class="feed-grid">
       <div class="state-box">속보를 불러오고 있어요...</div>
     </main>
+  </div>
+
+  <div id="learnToast" class="learn-toast"></div>
+
+  <div id="learnBackdrop" class="chart-backdrop" role="dialog" aria-modal="true">
+    <div class="chart-sheet">
+      <div class="chart-head">
+        <div>
+          <h2 class="chart-title">🧠 스스로 학습한 패턴 사전</h2>
+          <div style="font-size:0.74rem;color:var(--ink-sub);margin-top:2px;">뉴스 카드에서 호재/중립/악재를 눌러 교정하면 여기에 쌓여요</div>
+        </div>
+        <button id="learnClose" class="chart-close" type="button" aria-label="닫기">×</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span id="learnCount" style="font-size:0.76rem;color:var(--ink-sub);font-weight:700;">0개 패턴</span>
+        <button id="learnResetBtn" class="zoom-btn" type="button" style="color:var(--accent);">전체 초기화</button>
+      </div>
+      <div id="learnList" class="learn-list"></div>
+    </div>
   </div>
 
   <div id="chartBackdrop" class="chart-backdrop" role="dialog" aria-modal="true">
@@ -1611,6 +1711,12 @@
                 </div>
                 <h2 class="news-title">${escapeHtml(it.title)}</h2>
                 ${stocksHtml}
+                <div class="teach-row" onclick="event.preventDefault();event.stopPropagation();">
+                  <span class="teach-lbl">점수 교정 학습</span>
+                  <button class="teach-btn" type="button" data-teach="1" data-title="${escapeHtml(it.title)}">📈 호재</button>
+                  <button class="teach-btn" type="button" data-teach="0" data-title="${escapeHtml(it.title)}">⚖️ 중립</button>
+                  <button class="teach-btn" type="button" data-teach="-1" data-title="${escapeHtml(it.title)}">📉 악재</button>
+                </div>
               </a>
             `;
           })
@@ -1922,6 +2028,86 @@
       renderTabs();
       if (initial.indices) renderIndices(initial.indices);
       selectTab(activeTab);
+
+      const learnToast = document.getElementById("learnToast");
+      const learnBackdrop = document.getElementById("learnBackdrop");
+      const learnList = document.getElementById("learnList");
+      const learnCount = document.getElementById("learnCount");
+      let toastTimer = null;
+
+      function showToast(msg) {
+        learnToast.textContent = msg;
+        learnToast.classList.add("show");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => learnToast.classList.remove("show"), 2200);
+      }
+
+      feedGrid.addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-teach]");
+        if (!btn) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const t = btn.getAttribute("data-title") || "";
+        const target = btn.getAttribute("data-teach") || "0";
+        try {
+          const res = await fetch(`api/learn?title=${encodeURIComponent(t)}&target=${encodeURIComponent(target)}`);
+          const data = await res.json();
+          if (data.ok) {
+            const lbl = target === "1" ? "호재" : target === "-1" ? "악재" : "중립";
+            showToast(`🧠 '${lbl}'로 학습 완료! (누적 ${data.learned_count}개 패턴)`);
+            fetchActiveTab(true);
+          }
+        } catch (_) {}
+      });
+
+      async function loadLearnedModal() {
+        learnList.innerHTML = `<div style="padding:16px;text-align:center;color:var(--ink-sub);font-size:0.8rem;">불러오는 중...</div>`;
+        try {
+          const res = await fetch("api/learned");
+          const data = await res.json();
+          const items = data.items || [];
+          learnCount.textContent = `${items.length}개 패턴 학습됨`;
+          if (items.length === 0) {
+            learnList.innerHTML = `<div style="padding:20px;text-align:center;color:var(--ink-sub);font-size:0.8rem;">아직 학습된 패턴이 없어요. 기사 아래 교정 버튼을 눌러 보세요!</div>`;
+            return;
+          }
+          learnList.innerHTML = items.map((it) => {
+            const cls = it.weight > 0 ? "pos" : it.weight < 0 ? "neg" : "neu";
+            const wTxt = it.weight > 0 ? `+${it.weight}` : `${it.weight}`;
+            return `
+              <div class="learn-item">
+                <span style="font-weight:700;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.phrase)} <span style="color:var(--ink-sub);font-weight:500;">(${it.hits}회)</span></span>
+                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                  <span class="score-pill ${cls}">${wTxt}</span>
+                  <button class="zoom-btn" type="button" data-del-phrase="${escapeHtml(it.phrase)}">×</button>
+                </div>
+              </div>
+            `;
+          }).join("");
+        } catch (_) {}
+      }
+
+      document.getElementById("learnBtn").addEventListener("click", () => {
+        learnBackdrop.classList.add("open");
+        loadLearnedModal();
+      });
+      document.getElementById("learnClose").addEventListener("click", () => learnBackdrop.classList.remove("open"));
+      learnBackdrop.addEventListener("click", (e) => {
+        if (e.target === learnBackdrop) learnBackdrop.classList.remove("open");
+      });
+      document.getElementById("learnResetBtn").addEventListener("click", async () => {
+        await fetch("api/learned/reset");
+        loadLearnedModal();
+        fetchActiveTab(true);
+        showToast("학습 사전을 초기화했어요.");
+      });
+      learnList.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-del-phrase]");
+        if (!b) return;
+        await fetch(`api/learned/delete?phrase=${encodeURIComponent(b.getAttribute("data-del-phrase"))}`);
+        loadLearnedModal();
+        fetchActiveTab(true);
+      });
 
       // Live 2-second auto-refresh for breaking news & sector scoreboard (with overlap guard)
       let autoFetching = false;
